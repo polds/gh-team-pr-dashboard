@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { asLogin, asSha } from "@radar/core";
-import type { Blocker, Reason } from "@radar/core";
-import { explain, explainBlocker } from "../src/explain.ts";
-import { NOW, hoursAgo } from "./fixtures.ts";
+import { asLogin, asSha, explain, explainBlocker } from "../src/index.ts";
+import type { Blocker, Reason } from "../src/index.ts";
+import { hour } from "./builders.ts";
+
+const NOW = new Date(hour(100));
+const hoursAgo = (hours: number) => hour(100 - hours);
 
 const ken = asLogin("ken");
 const ana = asLogin("ana");
