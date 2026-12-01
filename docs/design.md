@@ -252,6 +252,20 @@ The first five sets depend on the person in the token. The lane sets are the sha
 - No query about another person. The viewer is the login in the token, and no set takes a login. An agent cannot ask for another person's Mine.
 - No counts per person and no ranking. `total` is the size of the one set that the agent asked for.
 - No unknown argument. The input is strict, so a call with an extra argument such as `login` gets an error. Without that rule the answer would look like an answer about that person.
+- No subscription stream. Radar sends no notification, so a `subscriptions/listen` request gets an error and no stream stays open.
+- No large request. `/mcp` refuses a body over 64 KiB with `413` before it reads the body. A batch of 100 tool calls, the most the SDK accepts, is about 20 KB.
+
+### What the adversarial review of the endpoint changed
+
+Two reviewers tried to break the endpoint and had to prove each finding with a run. They proved five distinct failures. Each one is fixed, and each fix has a test or an end-to-end check that failed first.
+
+- A person with a valid token could crash the server. The SDK accepts a 4 MiB body and holds it twice, so 150 half-sent bodies passed the pod's 512 MiB limit. `/mcp` now caps the body at 64 KiB.
+- Requests that arrived together each asked GitHub about membership. 5,000 requests from one token made 5,000 calls on the installation's REST budget. Requests for one login now share the check that is underway. Sharing also removes a race in which a slow, older "member" answer replaced a newer "not a member" answer.
+- A token with a character added, such as a dot or `==`, still opened `/mcp`, because the decoder skipped the character. The sealed codec now opens only the exact text that it sealed. The session cookie uses the same codec and has the same fix.
+- One person could hold every subscription stream that the SDK allows, 1,024 for the whole server, and a stream outlived its token. Radar now opens none.
+- A drag that began inside the "Connect an agent" dialog and ended outside closed it and dropped the token. The dialog now closes only on a press that begins outside it.
+
+The reviewers also tried these and did not break them: a session cookie, a demo token, an expired token, and a token in the query string against `/mcp`. An agent token against `/api`. 1,680 concurrent answers for six viewers, with none for the wrong viewer. Malformed JSON, deep nesting, oversized batches, and unknown methods.
 
 ### Where the endpoint runs
 

@@ -72,6 +72,9 @@ const UNAUTHENTICATED = { error: "unauthenticated", loginUrl: "/auth/login" } as
 /** GitHub caps a webhook payload at 25 MB and does not deliver a larger one. */
 const WEBHOOK_MAX_BYTES = 25 * 1024 * 1024;
 
+/** A batch of 100 tool calls, the most the MCP SDK accepts, is about 20 KB. The SDK's own cap is 4 MiB, and it holds each body twice. */
+const MCP_MAX_BYTES = 64 * 1024;
+
 /** `/.well-known` is here so an MCP client that probes for OAuth metadata after a 401 gets a 404, not the board's HTML. */
 const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp", "/.well-known"];
 
@@ -226,6 +229,8 @@ export function createApp(deps: AppDeps): App {
 					check: async (login) => isOrgMember({ token: await deps.github.installationToken(), org: config.org, login, fetch: deps.github.fetch }),
 				})
 			: null;
+
+	app.use("/mcp", bodyLimit({ maxSize: MCP_MAX_BYTES, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
 
 	app.all("/mcp", async (c) => {
 		const bearer = /^Bearer +(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];

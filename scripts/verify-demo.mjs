@@ -191,6 +191,19 @@ try {
 	const agentToken = ((await ken.page.textContent('[data-testid="agent-token-value"]')) ?? "").trim();
 	const agentSettings = JSON.parse((await ken.page.textContent('[data-testid="agent-snippet-json"]')) ?? "{}").mcpServers?.radar ?? {};
 	if (shots) await ken.page.screenshot({ path: join(shots, "agent-ken.png") });
+	const dialogBox = await ken.page.locator('[data-testid="agent-dialog"]').boundingBox();
+	await ken.page.mouse.move(dialogBox.x + dialogBox.width - 8, dialogBox.y + 12);
+	await ken.page.mouse.down();
+	await ken.page.mouse.move(dialogBox.x + dialogBox.width + 40, dialogBox.y + 12, { steps: 8 });
+	await ken.page.mouse.up();
+	const openAfterDrag = await ken.page
+		.locator('[data-testid="agent-dialog"]')
+		.evaluate((dialog) => dialog.open)
+		.catch(() => false);
+	check("a drag that slips out of the dialog does not close it, so the token stays on the page", openAfterDrag);
+	await ken.page.mouse.click(dialogBox.x + dialogBox.width + 40, dialogBox.y + 12);
+	check("a click outside the dialog closes it", (await appears(ken.page, '[data-testid="agent-connect-button"]:focus', 2000)) !== null);
+	await ken.page.click('[data-testid="agent-connect-button"]');
 	await ken.page.keyboard.press("Escape");
 	await ken.page.waitForSelector('[data-testid="agent-dialog"]', { state: "detached" });
 	const agent = await connectAgent(agentSettings.url, agentSettings.headers);

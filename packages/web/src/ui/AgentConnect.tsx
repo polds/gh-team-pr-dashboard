@@ -42,6 +42,7 @@ export function AgentConnect({ onSignedOut }: { onSignedOut(): void }) {
 function AgentDialog({ onClose, onSignedOut }: { onClose(): void; onSignedOut(): void }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const onCloseRef = useRef(onClose);
+	const pressBeganOnBackdrop = useRef(false);
 	const [step, setStep] = useState<Step>({ kind: "idle" });
 	const titleId = useId();
 	const aboutId = useId();
@@ -89,8 +90,11 @@ function AgentDialog({ onClose, onSignedOut }: { onClose(): void; onSignedOut():
 			data-testid="agent-dialog"
 			aria-labelledby={titleId}
 			aria-describedby={aboutId}
+			onPointerDown={(event) => {
+				pressBeganOnBackdrop.current = event.target === dialogRef.current;
+			}}
 			onClick={(event) => {
-				if (event.target === dialogRef.current) dialogRef.current.close();
+				if (pressBeganOnBackdrop.current && event.target === dialogRef.current) dialogRef.current.close();
 			}}
 		>
 			<div className="agent-dialog-inner">

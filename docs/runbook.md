@@ -274,6 +274,7 @@ The agent sends its requests to `RADAR_BASE_URL/mcp` through the board's ingress
 |---|---|---|
 | `401` | The request has no agent token, or the token is malformed, expired, or was created before the session secret changed. A session cookie alone also gets `401`. | Create a new token on the board. |
 | `403` | The person who created the token is no longer a member of the organization. | Nothing. Radar is open to members only. |
+| `413` | The request body is over 64 KiB. No tool call needs that much. | Send fewer calls in one batch. |
 | `503` | Radar could not ask GitHub about the person's membership. Radar does not remember a failed check. | Try again in a minute. |
 
 ### End every agent token

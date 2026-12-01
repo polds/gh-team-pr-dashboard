@@ -566,6 +566,24 @@ describe("HTTP app", () => {
 			expect(github.requests).toHaveLength(2);
 		});
 
+		it("refuses a body larger than any tool call needs, before it reads the body", async () => {
+			h = harness({ fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken();
+			const post = (bytes: number, declared: boolean) =>
+				h.app.request("/mcp", {
+					method: "POST",
+					headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(declared ? { "Content-Length": String(bytes) } : {}) },
+					body: declared ? "x".repeat(bytes) : new Blob(["x".repeat(bytes)]).stream(),
+					duplex: "half",
+				} as RequestInit);
+			const declared = await post(64 * 1024 + 1, true);
+			expect(declared.status).toBe(413);
+			expect(await declared.json()).toMatchObject({ error: "payload_too_large" });
+			expect((await post(64 * 1024 + 1, false)).status).toBe(413);
+			expect(h.mcpViewers).toEqual([]);
+			expect((await post(64 * 1024, true)).status).toBe(200);
+		});
+
 		it("asks GitHub once when many requests from one person arrive before the first answer", async () => {
 			const github = membersGitHub(() => "member");
 			h = harness({ fetch: github.fetch });
