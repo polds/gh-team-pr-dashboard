@@ -566,6 +566,15 @@ describe("HTTP app", () => {
 			expect(github.requests).toHaveLength(2);
 		});
 
+		it("asks GitHub once when many requests from one person arrive before the first answer", async () => {
+			const github = membersGitHub(() => "member");
+			h = harness({ fetch: github.fetch });
+			const { token } = await h.mintToken();
+			const statuses = await Promise.all(Array.from({ length: 50 }, async () => (await h.callMcpWith(token)).status));
+			expect(statuses.every((status) => status === 200)).toBe(true);
+			expect(github.requests).toHaveLength(1);
+		});
+
 		it("answers 503 when GitHub cannot confirm membership, and asks again on the next request", async () => {
 			const answers: ("fail" | "member")[] = ["fail", "member"];
 			const github = membersGitHub(() => answers.shift() ?? "member");

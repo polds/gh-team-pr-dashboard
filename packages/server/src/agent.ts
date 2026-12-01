@@ -43,14 +43,22 @@ export interface MembershipCache {
 
 export function createMembershipCache({ check, clock }: { check(login: Login): Promise<boolean>; clock: Clock }): MembershipCache {
 	const answers = new Map<Login, { member: boolean; checkedAt: number }>();
+	const asking = new Map<Login, Promise<boolean>>();
 	return {
-		async isMember(login) {
+		isMember(login) {
 			const now = clock.now().getTime();
 			const cached = answers.get(login);
-			if (cached !== undefined && now - cached.checkedAt < MEMBERSHIP_TTL_MS) return cached.member;
-			const member = await check(login);
-			answers.set(login, { member, checkedAt: now });
-			return member;
+			if (cached !== undefined && now - cached.checkedAt < MEMBERSHIP_TTL_MS) return Promise.resolve(cached.member);
+			const underway = asking.get(login);
+			if (underway !== undefined) return underway;
+			const asked = check(login)
+				.then((member) => {
+					answers.set(login, { member, checkedAt: now });
+					return member;
+				})
+				.finally(() => asking.delete(login));
+			asking.set(login, asked);
+			return asked;
 		},
 	};
 }

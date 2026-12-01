@@ -57,7 +57,7 @@ export function createSealedCodec<T extends { expiresAt: number }>({
 
 		open(value, now) {
 			const sealed = Buffer.from(value, "base64url");
-			if (sealed.length <= IV_BYTES + TAG_BYTES) return null;
+			if (sealed.length <= IV_BYTES + TAG_BYTES || sealed.toString("base64url") !== value) return null;
 			try {
 				const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, IV_BYTES));
 				decipher.setAuthTag(sealed.subarray(sealed.length - TAG_BYTES));

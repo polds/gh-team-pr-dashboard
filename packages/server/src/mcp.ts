@@ -123,6 +123,9 @@ function viewerOf(context: McpRequestContext): Login {
 	return asLogin(viewer);
 }
 
+/** The SDK would hold a `subscriptions/listen` stream open for as long as the client likes, past the life of the token that opened it, under one cap that all viewers share. Radar sends no notification, so it opens none. */
+const NO_SUBSCRIPTIONS = { maxSubscriptions: 0 };
+
 export function createMcp({ board, clock, config }: McpDeps): Mcp {
 	const description = describeTool(config.org);
 
@@ -150,7 +153,7 @@ export function createMcp({ board, clock, config }: McpDeps): Mcp {
 			},
 		);
 		return server;
-	});
+	}, NO_SUBSCRIPTIONS);
 
 	return {
 		fetch: (request, viewer) =>

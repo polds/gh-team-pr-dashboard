@@ -274,6 +274,30 @@ describe.each<[string, Era]>([
 		);
 	});
 
+	it("refuses a subscription stream, because Radar has nothing to notify", async () => {
+		const meta = {
+			"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+			"io.modelcontextprotocol/clientInfo": { name: "agent", version: "0" },
+			"io.modelcontextprotocol/clientCapabilities": {},
+		};
+		const response = await radar([]).fetch(
+			new Request("http://radar.test/mcp", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+					"mcp-method": "subscriptions/listen",
+					"mcp-protocol-version": "2026-07-28",
+				},
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "subscriptions/listen", params: { notifications: { toolsListChanged: true }, _meta: meta } }),
+			}),
+			asLogin("bob"),
+		);
+		const stream = response.headers.get("content-type")?.includes("event-stream") === true;
+		if (stream) await response.body?.cancel();
+		expect(stream).toBe(false);
+	});
+
 	it("refuses a set it does not have, so no query can name another person", async () => {
 		const client = await agentFor(radar([snapshot({ number: 1, author: ana, reviewRequests: [askedOf(bob)] })]), "ana", era);
 		const outcome = await client
