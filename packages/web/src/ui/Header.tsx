@@ -14,6 +14,7 @@ export function Header({
 	presenceOn,
 	onPresence,
 	people,
+	agent,
 	notifications,
 	onSignOut,
 }: {
@@ -24,6 +25,7 @@ export function Header({
 	presenceOn: boolean;
 	onPresence(on: boolean): void;
 	people: Person[];
+	agent: ReactNode;
 	notifications: ReactNode;
 	onSignOut(): void;
 }) {
@@ -41,6 +43,7 @@ export function Header({
 					{connection === "live" ? "Live" : "Reconnecting"}
 				</span>
 				<span className="topbar-spacer" />
+				{agent}
 				{notifications}
 				<span className="viewer">
 					<Avatar person={viewer} size={26} alt={`Signed in as ${viewer.login}`} />

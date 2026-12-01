@@ -10,6 +10,7 @@ import { notificationPrefsSetting, presenceSetting, useStoredSetting } from "./p
 import { INITIAL_STATE, reduce } from "./state.ts";
 import type { Action, ClientState } from "./state.ts";
 import { openEventStream } from "./stream.ts";
+import { AgentConnect } from "./ui/AgentConnect.tsx";
 import { Board } from "./ui/Board.tsx";
 import { RadarContext } from "./ui/context.ts";
 import type { RadarEnv, SignalKind, SignalStatus } from "./ui/context.ts";
@@ -149,10 +150,11 @@ function ReadyBoard({ state, dispatch }: { state: ReadyState; dispatch: Dispatch
 
 	const expireToast = useCallback((id: PrId) => dispatch({ type: "toast_expired", id }), [dispatch]);
 
+	const backToSignIn = useCallback(() => dispatch({ type: "signed_out", loginUrl: "/auth/login" }), [dispatch]);
 	const leave = async () => {
 		if (presenceOn) sendPresence({ active: false, viewing: null });
 		await signOut();
-		dispatch({ type: "signed_out", loginUrl: "/auth/login" });
+		backToSignIn();
 	};
 
 	return (
@@ -169,6 +171,7 @@ function ReadyBoard({ state, dispatch }: { state: ReadyState; dispatch: Dispatch
 					presenceOn={presenceOn}
 					onPresence={setPresenceOn}
 					people={others.map((entry) => entry.person)}
+					agent={<AgentConnect onSignedOut={backToSignIn} />}
 					notifications={<NotificationsMenu prefs={prefs} onChange={setPrefs} />}
 					onSignOut={leave}
 				/>
