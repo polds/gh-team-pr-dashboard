@@ -14,11 +14,14 @@ export interface Session {
 	expiresAt: number;
 }
 
-export interface SessionCodec {
-	seal(session: Session): string;
-	/** Null for a cookie that does not decrypt, does not parse, or has expired. */
-	open(value: string, now: Date): Session | null;
+/** Encrypts a value that carries its own expiry, and opens it again. */
+export interface SealedCodec<T extends { expiresAt: number }> {
+	seal(value: T): string;
+	/** Null for a value that does not decrypt, does not parse, or has expired. */
+	open(value: string, now: Date): T | null;
 }
+
+export type SessionCodec = SealedCodec<Session>;
 
 export const SESSION_HOURS = 8;
 
@@ -33,15 +36,29 @@ const sessionSchema = z.object({
 	expiresAt: z.number(),
 });
 
-/** The mode is part of the key, so a cookie sealed in demo mode never opens in GitHub mode, even under the same secret. */
-export function createSessionCodec({ mode, secret }: { mode: Config["mode"]; secret: string }): SessionCodec {
-	const key = Buffer.from(hkdfSync("sha256", secret, "pr-review-radar", `session cookie v2 ${mode}`, 32));
+/**
+ * AES-256-GCM under a key derived from the secret, the purpose, and the mode. A value sealed for one
+ * purpose never opens as another, and a value sealed in demo mode never opens in GitHub mode, even
+ * under the same secret.
+ */
+export function createSealedCodec<T extends { expiresAt: number }>({
+	mode,
+	secret,
+	purpose,
+	schema,
+}: {
+	mode: Config["mode"];
+	secret: string;
+	purpose: string;
+	schema: z.ZodType<T>;
+}): SealedCodec<T> {
+	const key = Buffer.from(hkdfSync("sha256", secret, "pr-review-radar", `${purpose} ${mode}`, 32));
 
 	return {
-		seal(session) {
+		seal(value) {
 			const iv = randomBytes(IV_BYTES);
 			const cipher = createCipheriv("aes-256-gcm", key, iv);
-			const body = Buffer.concat([cipher.update(JSON.stringify(session), "utf8"), cipher.final()]);
+			const body = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
 			return Buffer.concat([iv, body, cipher.getAuthTag()]).toString("base64url");
 		},
 
@@ -52,13 +69,17 @@ export function createSessionCodec({ mode, secret }: { mode: Config["mode"]; sec
 				const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, IV_BYTES));
 				decipher.setAuthTag(sealed.subarray(sealed.length - TAG_BYTES));
 				const text = Buffer.concat([decipher.update(sealed.subarray(IV_BYTES, sealed.length - TAG_BYTES)), decipher.final()]).toString("utf8");
-				const session = sessionSchema.safeParse(JSON.parse(text));
-				return session.success && session.data.expiresAt > now.getTime() ? session.data : null;
+				const parsed = schema.safeParse(JSON.parse(text));
+				return parsed.success && parsed.data.expiresAt > now.getTime() ? parsed.data : null;
 			} catch {
 				return null;
 			}
 		},
 	};
+}
+
+export function createSessionCodec({ mode, secret }: { mode: Config["mode"]; secret: string }): SessionCodec {
+	return createSealedCodec({ mode, secret, purpose: "session cookie v2", schema: sessionSchema });
 }
 
 export function sessionExpiry(now: Date, tokenLifetimeSeconds: number | null): number {
