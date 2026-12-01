@@ -669,6 +669,7 @@ describe("HTTP app", () => {
 			expect((await h.app.request("/webhooks/github")).status).toBe(404);
 			expect((await h.app.request("/mcp")).status).toBe(401);
 			expect((await h.app.request("/mcp/anything")).status).toBe(404);
+			expect((await h.app.request("/.well-known/oauth-protected-resource")).status).toBe(404);
 		});
 	});
 });

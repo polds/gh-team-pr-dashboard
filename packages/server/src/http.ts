@@ -72,7 +72,8 @@ const UNAUTHENTICATED = { error: "unauthenticated", loginUrl: "/auth/login" } as
 /** GitHub caps a webhook payload at 25 MB and does not deliver a larger one. */
 const WEBHOOK_MAX_BYTES = 25 * 1024 * 1024;
 
-const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp"];
+/** `/.well-known` is here so an MCP client that probes for OAuth metadata after a 401 gets a 404, not the board's HTML. */
+const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp", "/.well-known"];
 
 const isReserved = (path: string) => RESERVED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
