@@ -25,6 +25,7 @@ To step by hand, set `RADAR_DEMO_INTERVAL_SECONDS=0`, then run `curl -X POST loc
 	| Permission | Access | Why Radar needs it |
 	|---|---|---|
 	| Repository: Metadata | Read | Required by GitHub for every app. |
+	| Repository: Contents | Read | GitHub's GraphQL API refuses any `Commit` object without it, and Radar reads the head commit's date and check rollup. |
 	| Repository: Pull requests | Read | Pull request, review, and thread data, and their webhooks. |
 	| Repository: Checks | Read | Check runs and their webhooks. |
 	| Repository: Commit statuses | Read | Commit statuses and the `status` webhook. |
@@ -36,7 +37,7 @@ To step by hand, set `RADAR_DEMO_INTERVAL_SECONDS=0`, then run `curl -X POST loc
 7. Create the app. Generate a private key and a client secret.
 8. Install the app on the organization. Select **All repositories**, or select the repositories that you want on the board.
 
-Radar does not ask for Contents or Administration access. It cannot read code.
+Radar does not ask for Administration access. Contents read lets an installation token read code, but Radar requests only commit metadata.
 
 ### Turn on the one-click re-request
 

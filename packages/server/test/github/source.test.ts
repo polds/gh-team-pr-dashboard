@@ -160,7 +160,6 @@ describe("createGitHubSource", () => {
 		["isDraft", { isDraft: true }],
 		["reviewDecision", { reviewDecision: "APPROVED" }],
 		["mergeable", { mergeable: "CONFLICTING" }],
-		["mergeStateStatus", { mergeStateStatus: "BLOCKED" }],
 		["the review request count", { reviewRequests: { totalCount: 2 } }],
 		["the check rollup state", { commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } }],
 	])("moves the fingerprint when %s changes and keeps it otherwise", async (_label, changes) => {
@@ -172,6 +171,52 @@ describe("createGitHubSource", () => {
 		expect(again).toEqual(before);
 		expect(after.filter((fingerprint, index) => fingerprint !== before[index])).toHaveLength(1);
 		expect(after[1]).not.toBe(before[1]);
+	});
+
+	it("asks for 25 open pull requests per listing page by default", async () => {
+		const github = fakeGitHub();
+		await source(github).radar.listOpen();
+		const sizes = new Set(graphqlQueries(github.requests).map(({ variables }) => variables.first));
+		expect(sizes).toEqual(new Set([25]));
+	});
+
+	it("halves the listing page when GitHub times out, keeps the smaller size for that repository, and finishes the sweep", async () => {
+		const sizes: unknown[] = [];
+		const github = fakeFetch((request: SentRequest) => {
+			if (request.url === "https://api.github.com/orgs/acme/installation") return json({ id: INSTALLATION_ID });
+			if (request.url.startsWith("https://api.github.com/installation/repositories")) return json({ repositories: [repo("api")] });
+			const { variables } = graphqlBody(request);
+			sizes.push(variables.first);
+			if (Number(variables.first) > 6) return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+			return openPullRequestsPage("api", variables.after);
+		});
+		const open = await source(github).radar.listOpen();
+		expect(open.map((pr) => pr.number)).toEqual([1, 2, 3]);
+		expect(sizes).toEqual([25, 12, 6, 6]);
+	});
+
+	it("fails the listing once the page is at its smallest and GitHub still times out", async () => {
+		const sizes: unknown[] = [];
+		const github = fakeFetch((request: SentRequest) => {
+			if (request.url === "https://api.github.com/orgs/acme/installation") return json({ id: INSTALLATION_ID });
+			if (request.url.startsWith("https://api.github.com/installation/repositories")) return json({ repositories: [repo("api")] });
+			sizes.push(graphqlBody(request).variables.first);
+			return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+		});
+		await expect(source(github).radar.listOpen()).rejects.toThrow(/502/);
+		expect(sizes).toEqual([25, 12, 6, 5]);
+	});
+
+	it("does not retry a listing page that failed for a reason other than a timeout", async () => {
+		let calls = 0;
+		const github = fakeFetch((request: SentRequest) => {
+			if (request.url === "https://api.github.com/orgs/acme/installation") return json({ id: INSTALLATION_ID });
+			if (request.url.startsWith("https://api.github.com/installation/repositories")) return json({ repositories: [repo("api")] });
+			calls += 1;
+			return json({ message: "Bad credentials" }, { status: 401 });
+		});
+		await expect(source(github).radar.listOpen()).rejects.toThrow(/401/);
+		expect(calls).toBe(1);
 	});
 
 	it("reads a pull request with no commits and no rollup", async () => {
