@@ -24,7 +24,7 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const HOUR_MS = 3_600_000;
 
-const inputSchema = z.object({
+const inputSchema = z.strictObject({
 	set: z.enum(SET_IDS).describe("The set to list."),
 	limit: z
 		.number()
@@ -39,6 +39,7 @@ const pullRequestSchema = z.object({
 	repo: z.string().describe("owner/name on github.com."),
 	number: z.number(),
 	title: z.string(),
+	url: z.string(),
 	author: z.string(),
 	state: z.enum([
 		"draft",
@@ -86,6 +87,7 @@ function pullRequestOf(card: Card, viewer: Login, now: Date): PullRequest {
 		repo: card.repo,
 		number: card.number,
 		title: card.title,
+		url: card.url,
 		author: card.author.login,
 		state: derived.state,
 		hoursInState: Math.max(0, Math.floor((now.getTime() - Date.parse(card.since)) / HOUR_MS)),
@@ -103,12 +105,15 @@ function pullRequestOf(card: Card, viewer: Login, now: Date): PullRequest {
 function describeTool(org: string): string {
 	return [
 		`Lists one set of open pull requests from the PR Review Radar board of the ${org} GitHub organization.`,
-		"The viewer is the person you act for. Every set is in the order to act on: priority label first, then longest wait.",
+		"The viewer is the person you act for. Every set is in the order to act on: priority label first, then longest wait. In a set of everyone's pull requests, the ones that a bot wrote come last.",
 		"This tool only reads. Review, enqueue, or push with your GitHub tools.",
 		"Sets:",
 		...SET_IDS.map((id) => `- ${id}: ${SETS[id].about}`),
 	].join("\n");
 }
+
+const instructionsFor = (org: string, viewer: Login) =>
+	`PR Review Radar shows every open pull request in the ${org} GitHub organization and whose turn it is. You act for ${viewer}. Radar never writes to GitHub, so review, merge, and push with your own GitHub tools.`;
 
 /** The SDK passes the factory only its own auth record, so the viewer travels in `extra`. The token fields stay empty because the caller already authenticated the request. */
 const VIEWER = "viewer";
@@ -124,7 +129,7 @@ export function createMcp({ board, clock, config }: McpDeps): Mcp {
 
 	const handler = createMcpHandler((context) => {
 		const viewer = viewerOf(context);
-		const server = new McpServer({ name: "pr-review-radar", version: "0.1.0" });
+		const server = new McpServer({ name: "pr-review-radar", version: "0.1.0" }, { instructions: instructionsFor(config.org, viewer) });
 		server.registerTool(
 			PULL_REQUESTS_TOOL,
 			{

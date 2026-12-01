@@ -1,11 +1,17 @@
 import { mineFor } from "./mine.ts";
 import type { Login } from "./model.ts";
-import { compareCards, layoutBoard } from "./order.ts";
+import { LANES, compareCards, layoutBoard } from "./order.ts";
+import type { LaneId } from "./order.ts";
 import type { Card } from "./protocol.ts";
 
-export const SET_IDS = ["needs_my_review", "my_turn", "waiting_on_others", "my_failing_checks", "ready_to_merge", "help_wanted"] as const;
+const VIEWER_SET_IDS = ["needs_my_review", "my_turn", "waiting_on_others", "my_failing_checks"] as const;
 
-export type SetId = (typeof SET_IDS)[number];
+type ViewerSetId = (typeof VIEWER_SET_IDS)[number];
+
+/** A viewer set centers on the viewer. `help_wanted` and the lane sets are the shared board, the same for every viewer. */
+export type SetId = ViewerSetId | "help_wanted" | LaneId;
+
+export const SET_IDS: readonly SetId[] = [...VIEWER_SET_IDS, "help_wanted", ...LANES.map((lane) => lane.id)];
 
 /**
  * A named list of pull requests that an agent can ask for. The viewer is the person the agent acts for,
@@ -20,7 +26,27 @@ export interface PullRequestSet {
 
 const hasEnded = (card: Card) => card.derived.state === "merged" || card.derived.state === "closed";
 
-export const SETS: Record<SetId, PullRequestSet> = {
+const LANE_ABOUT: Record<LaneId, string> = {
+	needs_review: "Everyone's pull requests that no reviewer has looked at yet.",
+	in_review: "Everyone's pull requests that a reviewer has started on and that wait on reviewers.",
+	changes_requested: "Everyone's pull requests that wait on their author to address a reviewer's feedback.",
+	likely_ready_for_rereview:
+		"Everyone's pull requests whose author seems to have addressed the feedback, so they wait on reviewers again. This state is a guess, and each one says how sure it is.",
+	approved_blocked: "Everyone's approved pull requests that something still blocks from merging. The reasons name the blocker.",
+	ready_to_merge:
+		"Everyone's approved pull requests that have no merge blocker. One that is already in the merge queue or has auto-merge on says so, and needs no more help.",
+};
+
+/** A lane as the board shows it, then the bot pull requests in the same state, which the board keeps in a group of their own. */
+const laneSet = (id: LaneId): PullRequestSet => ({
+	about: LANE_ABOUT[id],
+	select: (cards) => {
+		const { lanes, bots } = layoutBoard(cards);
+		return [...lanes[id], ...bots.filter((card) => card.derived.state === id)];
+	},
+});
+
+const VIEWER_SETS: Record<ViewerSetId, PullRequestSet> = {
 	needs_my_review: {
 		about:
 			"Pull requests that wait on the viewer's review. Requests made of the viewer by name come first, then requests made of the viewer's teams. The first one is what to review next.",
@@ -43,16 +69,14 @@ export const SETS: Record<SetId, PullRequestSet> = {
 		select: (cards, viewer) =>
 			cards.filter((card) => card.author.login === viewer && !hasEnded(card) && card.checks.failing.length > 0).sort(compareCards),
 	},
-	ready_to_merge: {
-		about: "Every approved pull request that has no merge blocker, whoever wrote it. Pull requests that a bot wrote come last.",
-		select: (cards) => {
-			const { lanes, bots } = layoutBoard(cards);
-			return [...lanes.ready_to_merge, ...bots.filter((card) => card.derived.state === "ready_to_merge")];
-		},
-	},
+};
+
+export const SETS: Record<SetId, PullRequestSet> = {
+	...VIEWER_SETS,
 	help_wanted: {
 		about:
 			"Other people's pull requests that have waited on reviewers for longer than the board's help-wanted threshold. Offer them when needs_my_review is empty.",
 		select: (cards, viewer) => layoutBoard(cards).helpWanted.filter((card) => card.author.login !== viewer),
 	},
+	...(Object.fromEntries(LANES.map((lane) => [lane.id, laneSet(lane.id)])) as Record<LaneId, PullRequestSet>),
 };

@@ -75,7 +75,7 @@ describe.each<[string, Era]>([
 	["2026-07-28", { mode: { pin: "2026-07-28" } }],
 	["2025", { mode: "legacy" }],
 ])("the MCP endpoint, for a %s client", (revision, era) => {
-	async function ask(mcp: Mcp, viewer: string, args: { set: SetId; limit?: number; login?: string }): Promise<Answer> {
+	async function ask(mcp: Mcp, viewer: string, args: { set: SetId; limit?: number }): Promise<Answer> {
 		const client = await agentFor(mcp, viewer, era);
 		const result = await client.callTool({ name: PULL_REQUESTS_TOOL, arguments: args });
 		expect(result.isError).not.toBe(true);
@@ -119,6 +119,7 @@ describe.each<[string, Era]>([
 			repo: "acme/web",
 			number: 2,
 			title: "Change 2",
+			url: "https://github.com/acme/web/pull/2",
 			author: "cora",
 			state: "needs_review",
 			hoursInState: 6,
@@ -151,6 +152,7 @@ describe.each<[string, Era]>([
 			repo: "acme/web",
 			number: 1,
 			title: "Change 1",
+			url: "https://github.com/acme/web/pull/1",
 			author: "ana",
 			state: "ready_to_merge",
 			hoursInState: 24,
@@ -196,8 +198,15 @@ describe.each<[string, Era]>([
 		expect(numbers(bobTurn)).toEqual([]);
 		expect(anaTurn.pullRequests[0]?.why).toEqual(["bob requested changes 1 day ago"]);
 
-		const askedAboutCora = await ask(mcp, "ana", { set: "my_turn", login: "cora" });
-		expect([askedAboutCora.viewer, numbers(askedAboutCora)]).toEqual(["ana", [1]]);
+	});
+
+	it("refuses an argument it does not have, so a query that names another person never looks answered", async () => {
+		const client = await agentFor(radar([snapshot({ number: 1, author: ana, ...changesRequestedBy(bob) })]), "ana", era);
+		const outcome = await client
+			.callTool({ name: PULL_REQUESTS_TOOL, arguments: { set: "my_turn", login: "cora" } })
+			.then((result) => (result.isError === true ? "refused" : "answered"))
+			.catch(() => "refused");
+		expect(outcome).toBe("refused");
 	});
 
 	it("says that a likely-ready pull request is a guess, with the confidence and the evidence", async () => {
@@ -228,13 +237,41 @@ describe.each<[string, Era]>([
 		expect(numbers(await ask(mcp, "bob", { set: "help_wanted" }))).toEqual([1]);
 	});
 
+	it("lists any lane of the shared board, with a bot's pull requests last", async () => {
+		const mcp = radar([
+			snapshot({ number: 1, author: ana, reviewRequests: [askedOf(cora)] }),
+			snapshot({ number: 2, author: renovate, createdAt: hour(0), reviewRequests: [askedOf(cora)] }),
+			snapshot({ number: 3, author: cora, createdAt: hour(1), reviewRequests: [askedOf(ana, hour(1))] }),
+			snapshot({ number: 4, author: ana, ...approvedBy(cora), mergeable: "CONFLICTING" }),
+			snapshot({ number: 5, author: ana, ...changesRequestedBy(cora) }),
+		]);
+
+		const needsReview = await ask(mcp, "bob", { set: "needs_review" });
+		expect(numbers(needsReview)).toEqual([1, 3, 2]);
+		expect(needsReview.pullRequests[2]).toMatchObject({ author: "renovate", bot: true });
+
+		const blocked = await ask(mcp, "bob", { set: "approved_blocked" });
+		expect(numbers(blocked)).toEqual([4]);
+		expect(blocked.pullRequests[0]?.why).toEqual(["Approved by cora", "Blocked: conflicts with the base branch"]);
+
+		expect(numbers(await ask(mcp, "bob", { set: "changes_requested" }))).toEqual([5]);
+	});
+
+	it("tells the agent whom it acts for and that Radar only reads", async () => {
+		const client = await agentFor(radar([]), "bob", era);
+		const instructions = client.getInstructions() ?? "";
+		expect(instructions).toContain("bob");
+		expect(instructions).toContain("acme");
+		expect(instructions).toMatch(/never writes/);
+	});
+
 	it("sends the same answer as text, without the fields that do not apply", async () => {
 		const client = await agentFor(radar([snapshot({ number: 1, author: ana, reviewRequests: [askedOf(bob)] })]), "bob", era);
 		const result = await client.callTool({ name: PULL_REQUESTS_TOOL, arguments: { set: "needs_my_review" } });
 		const [block] = result.content;
 		expect(block?.type === "text" ? JSON.parse(block.text) : null).toEqual(result.structuredContent);
 		expect(block?.type === "text" ? block.text : "").toBe(
-			'{"viewer":"bob","total":1,"pullRequests":[{"repo":"acme/web","number":1,"title":"Change 1","author":"ana","state":"needs_review","hoursInState":26,"why":["Review requested from bob"]}]}',
+			'{"viewer":"bob","total":1,"pullRequests":[{"repo":"acme/web","number":1,"title":"Change 1","url":"https://github.com/acme/web/pull/1","author":"ana","state":"needs_review","hoursInState":26,"why":["Review requested from bob"]}]}',
 		);
 	});
 

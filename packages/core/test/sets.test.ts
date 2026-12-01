@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SETS } from "../src/index.ts";
+import { LANES, SETS, SET_IDS } from "../src/index.ts";
 import type { Card, SetId } from "../src/index.ts";
 import { asAuthor, bot, card, direct, hour, human, viaTeam } from "./builders.ts";
 
@@ -90,6 +90,33 @@ describe("ready_to_merge", () => {
 			card({ number: 7, author: cora, since: hour(2), derived: { ...ready, court: "ci", reasons: [{ kind: "in_merge_queue" }] } }),
 		];
 		expect(numbersIn("ready_to_merge", cards)).toEqual([3, 7, 2, 1]);
+	});
+});
+
+describe("the lane sets", () => {
+	it("cover every lane of the board, each with its bot pull requests last", () => {
+		const cards = [
+			card({ number: 1, author: cora, since: hour(2), derived: { state: "needs_review" } }),
+			card({ number: 2, author: renovate, isBotPr: true, since: hour(0), derived: { state: "needs_review" } }),
+			card({ number: 3, author: rex, since: hour(1), derived: { state: "needs_review" } }),
+			card({ number: 4, author: cora, derived: { state: "in_review" } }),
+			card({ number: 5, author: cora, derived: { state: "changes_requested", court: "author" } }),
+			card({ number: 6, author: cora, derived: { state: "likely_ready_for_rereview" } }),
+			card({ number: 7, author: cora, derived: { state: "approved_blocked", court: "author", blockers: ["conflicts"] } }),
+			card({ number: 8, author: cora, derived: { state: "draft", court: "author" } }),
+			card({ number: 9, author: cora, derived: { state: "merged", court: "nobody" } }),
+		];
+		expect(numbersIn("needs_review", cards)).toEqual([3, 1, 2]);
+		expect(numbersIn("in_review", cards)).toEqual([4]);
+		expect(numbersIn("changes_requested", cards)).toEqual([5]);
+		expect(numbersIn("likely_ready_for_rereview", cards)).toEqual([6]);
+		expect(numbersIn("approved_blocked", cards)).toEqual([7]);
+		expect(LANES.every((lane) => SET_IDS.includes(lane.id))).toBe(true);
+	});
+
+	it("give every viewer the same list", () => {
+		const cards = [card({ number: 1, author: rex, derived: { state: "in_review" } })];
+		expect(numbersIn("in_review", cards, rex)).toEqual(numbersIn("in_review", cards, cora));
 	});
 });
 

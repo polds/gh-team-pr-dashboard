@@ -68,7 +68,7 @@ export function explain(reason: Reason, now: Date): string {
 			return "Auto-merge is on, so it merges once it can";
 		default: {
 			const _exhaustive: never = reason;
-			return "Radar has another reason this page does not know how to describe yet";
+			return "Radar has another reason that it cannot describe yet";
 		}
 	}
 }
@@ -94,7 +94,7 @@ export function explainBlocker(blocker: Blocker, checks: readonly string[]): str
 			return "Blocked: a review was dismissed and needs another look";
 		default: {
 			const _exhaustive: never = blocker;
-			return "Blocked: a merge rule this page cannot describe yet";
+			return "Blocked: a merge rule that Radar cannot describe yet";
 		}
 	}
 }
