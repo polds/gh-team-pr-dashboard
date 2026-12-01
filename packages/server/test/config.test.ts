@@ -62,24 +62,54 @@ describe("loadConfig", () => {
 		expect(config.github.privateKeyPem).toBe("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
 	});
 
-	it("reads the private key from GITHUB_APP_PRIVATE_KEY_FILE", () => {
+	it("reads the private key from GITHUB_APP_PRIVATE_KEY_FILE, and prefers the file when both are set", () => {
 		const { GITHUB_APP_PRIVATE_KEY: _key, ...env } = GITHUB_ENV;
 		const config = loadConfig({ ...env, GITHUB_APP_PRIVATE_KEY_FILE: "/secrets/key.pem" }, (path) => `pem from ${path}`);
 		expect(config.mode === "github" && config.github.privateKeyPem).toBe("pem from /secrets/key.pem");
+		const both = loadConfig({ ...GITHUB_ENV, GITHUB_APP_PRIVATE_KEY_FILE: "/secrets/key.pem" }, (path) => `pem from ${path}`);
+		expect(both.mode === "github" && both.github.privateKeyPem).toBe("pem from /secrets/key.pem");
+	});
+
+	it("reads every credential from its *_FILE, trimming the trailing newline a mounted secret carries", () => {
+		const files: Record<string, string> = {
+			"/secrets/github/GITHUB_APP_ID": "123\n",
+			"/secrets/github/GITHUB_APP_CLIENT_ID": "Iv1.abc\n",
+			"/secrets/github/GITHUB_APP_CLIENT_SECRET": "client-secret\n",
+			"/secrets/github/GITHUB_APP_PRIVATE_KEY": "a pem\n",
+			"/secrets/github/GITHUB_WEBHOOK_SECRET": "hook-secret\n",
+			"/secrets/session/RADAR_SESSION_SECRET": `${"b".repeat(64)}\n`,
+		};
+		const config = loadConfig(
+			{
+				RADAR_ORG: "acme",
+				RADAR_BASE_URL: "https://radar.example.com",
+				GITHUB_APP_ID_FILE: "/secrets/github/GITHUB_APP_ID",
+				GITHUB_APP_CLIENT_ID_FILE: "/secrets/github/GITHUB_APP_CLIENT_ID",
+				GITHUB_APP_CLIENT_SECRET_FILE: "/secrets/github/GITHUB_APP_CLIENT_SECRET",
+				GITHUB_APP_PRIVATE_KEY_FILE: "/secrets/github/GITHUB_APP_PRIVATE_KEY",
+				GITHUB_WEBHOOK_SECRET_FILE: "/secrets/github/GITHUB_WEBHOOK_SECRET",
+				RADAR_SESSION_SECRET_FILE: "/secrets/session/RADAR_SESSION_SECRET",
+			},
+			(path) => files[path] ?? noFile(path),
+		);
+		expect(config.mode).toBe("github");
+		if (config.mode !== "github") return;
+		expect(config.github).toMatchObject({ appId: "123", clientId: "Iv1.abc", clientSecret: "client-secret", webhookSecret: "hook-secret", privateKeyPem: "a pem" });
+		expect(config.sessionSecret).toBe("b".repeat(64));
 	});
 
 	it("names each missing variable, treating an empty value as missing", () => {
 		const { GITHUB_APP_ID: _id, ...env } = GITHUB_ENV;
 		const load = () => loadConfig({ ...env, GITHUB_WEBHOOK_SECRET: "" }, noFile);
 		expect(load).toThrow(ConfigError);
-		expect(load).toThrow(/GITHUB_APP_ID is required/);
-		expect(load).toThrow(/GITHUB_WEBHOOK_SECRET is required/);
+		expect(load).toThrow(/GITHUB_APP_ID or GITHUB_APP_ID_FILE is required/);
+		expect(load).toThrow(/GITHUB_WEBHOOK_SECRET or GITHUB_WEBHOOK_SECRET_FILE is required/);
 	});
 
 	it("names a missing private key and an unreadable key file", () => {
 		const { GITHUB_APP_PRIVATE_KEY: _key, ...env } = GITHUB_ENV;
 		expect(() => loadConfig(env, noFile)).toThrow("GITHUB_APP_PRIVATE_KEY or GITHUB_APP_PRIVATE_KEY_FILE is required");
-		expect(() => loadConfig({ ...env, GITHUB_APP_PRIVATE_KEY_FILE: "/nope" }, noFile)).toThrow("GITHUB_APP_PRIVATE_KEY_FILE could not be read (ENOENT)");
+		expect(() => loadConfig({ ...env, GITHUB_APP_PRIVATE_KEY_FILE: "/nope" }, noFile)).toThrow("/nope could not be read (ENOENT)");
 	});
 
 	it("rejects malformed values by name without echoing them", () => {
