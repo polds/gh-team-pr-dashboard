@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { chromium } from "playwright";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -126,6 +127,33 @@ async function enableNotifications(page) {
 	await page.keyboard.press("Escape");
 }
 
+/** The cards of one board section, as `owner/name#number` in the order the page shows them. */
+const cardsIn = (page, section) => page.$$eval(`[data-testid="${section}"] [data-testid="card"]`, (nodes) => nodes.map((node) => node.dataset.pr));
+
+const PULL_REQUESTS_TOOL = "radar_pull_requests";
+
+/** An MCP request that is valid apart from its credentials. */
+const MCP_PING = {
+	method: "POST",
+	headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+	body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+};
+
+/** Connects as an agent does, with the SDK's client over HTTP and the settings the board hands out. */
+async function connectAgent(url, headers) {
+	const client = new Client({ name: "verify-demo", version: "0" });
+	await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
+	return client;
+}
+
+async function askSet(agent, set) {
+	const result = await agent.callTool({ name: PULL_REQUESTS_TOOL, arguments: { set } });
+	if (result.isError === true) throw new Error(`${set} failed: ${JSON.stringify(result.content)}`);
+	return result.structuredContent;
+}
+
+const refsOf = (answer) => answer.pullRequests.map((pr) => `${pr.repo}#${pr.number}`);
+
 let browser;
 try {
 	await waitForServer();
@@ -155,6 +183,42 @@ try {
 
 	check("presence sends nothing while it is off", ken.presenceCalls.length === 0 && linus.presenceCalls.length === 0);
 
+	const noToken = await fetch(`${base}/mcp`, MCP_PING);
+	check("/mcp refuses a request with no agent token", noToken.status === 401, String(noToken.status));
+	const cookieOnly = await ken.context.request.post(`${base}/mcp`, { headers: MCP_PING.headers, data: MCP_PING.body });
+	const cookieOpensBoard = (await ken.context.request.get(`${base}/api/board`)).ok();
+	check("/mcp refuses a request that carries only a live session cookie", cookieOnly.status() === 401 && cookieOpensBoard, `${cookieOnly.status()}, the cookie opens /api/board: ${cookieOpensBoard}`);
+
+	await ken.page.click('[data-testid="agent-connect-button"]');
+	await ken.page.click('[data-testid="agent-token-create"]');
+	const agentToken = ((await ken.page.textContent('[data-testid="agent-token-value"]')) ?? "").trim();
+	const agentSettings = JSON.parse((await ken.page.textContent('[data-testid="agent-snippet-json"]')) ?? "{}").mcpServers?.radar ?? {};
+	if (shots) await ken.page.screenshot({ path: join(shots, "agent-ken.png") });
+	await ken.page.keyboard.press("Escape");
+	await ken.page.waitForSelector('[data-testid="agent-dialog"]', { state: "detached" });
+	const agent = await connectAgent(agentSettings.url, agentSettings.headers);
+	const agentQueue = await askSet(agent, "needs_my_review");
+	check(
+		"the token and settings the dialog shows open /mcp as the person who made them",
+		agentToken.startsWith("radar_agent_") && agentSettings.url === `${base}/mcp` && agentSettings.headers?.Authorization === `Bearer ${agentToken}` && agentQueue.viewer === "ken",
+		`${agentSettings.url} as ${agentQueue.viewer}`,
+	);
+
+	const { tools } = await agent.listTools();
+	check("the agent sees one tool, and it only reads", tools.length === 1 && tools[0].name === PULL_REQUESTS_TOOL && tools[0].annotations?.readOnlyHint === true, tools.map((tool) => tool.name).join());
+
+	const boardQueue = [...(await cardsIn(ken.page, "mine-needs-review")), ...(await cardsIn(ken.page, "mine-team"))];
+	check("needs_my_review over MCP lists the reviews in ken's Mine, then his team's, in the same order", boardQueue.length > 1 && refsOf(agentQueue).join() === boardQueue.join(), `${refsOf(agentQueue).join(" ")} | ${boardQueue.join(" ")}`);
+	const turnAgrees = refsOf(await askSet(agent, "my_turn")).join() === (await cardsIn(ken.page, "mine-my-turn")).join();
+	const waitingAgrees = refsOf(await askSet(agent, "waiting_on_others")).join() === (await cardsIn(ken.page, "mine-waiting")).join();
+	check("my_turn and waiting_on_others over MCP match ken's own two columns in Mine", turnAgrees && waitingAgrees, `my_turn ${turnAgrees}, waiting_on_others ${waitingAgrees}`);
+
+	const failing = (await askSet(agent, "my_failing_checks")).pullRequests;
+	check("my_failing_checks lists ken's pull request whose plan fails, and names the check", failing.length === 1 && failing[0].repo === "acme/infra" && failing[0].number === 312 && failing[0].failingChecks?.join() === "terraform plan", JSON.stringify(failing.map((pr) => [pr.number, pr.failingChecks])));
+
+	const asAnother = await agent.callTool({ name: PULL_REQUESTS_TOOL, arguments: { set: "my_turn", login: "barbara" } }).then((result) => (result.isError === true ? "refused" : "answered"), () => "refused");
+	check("the tool refuses an argument it does not have, such as another person's login", asAnother === "refused", asAnother);
+
 	const spills = await cardSpills(ken.page);
 	check("no card content sticks out of its card at any window width from 360 to 1920 px", spills.length === 0, spills.slice(0, 3).join("; "));
 
@@ -163,10 +227,18 @@ try {
 	const linusSaw = await appears(linus.page, card("lane-likely_ready_for_rereview", "acme/mobile#77"));
 	check("a GitHub change moves the card for every viewer within 5 seconds", kenSaw !== null && linusSaw !== null, `${first.description} ken ${kenSaw} ms, linus ${linusSaw} ms`);
 
+	const readyBefore = refsOf(await askSet(agent, "ready_to_merge"));
 	await step();
 	const merged = await appears(ken.page, card("lane-ready_to_merge", "acme/mobile#77"));
 	const toast = await appears(linus.page, '[data-testid="toast"]');
 	check("an approval moves the card to ready to merge and every board celebrates", merged !== null && toast !== null);
+	const readyAfter = refsOf(await askSet(agent, "ready_to_merge"));
+	const readyLane = await cardsIn(ken.page, "lane-ready_to_merge");
+	check(
+		"the same approval moves the pull request into ready_to_merge over MCP, in the lane's order",
+		!readyBefore.includes("acme/mobile#77") && readyAfter.includes("acme/mobile#77") && readyAfter.join() === readyLane.join(),
+		`before ${readyBefore.join(" ")}, after ${readyAfter.join(" ")}, lane ${readyLane.join(" ")}`,
+	);
 
 	await step();
 	check("a finished CI run moves an approved pull request to ready to merge", (await appears(ken.page, card("lane-ready_to_merge", "acme/monorepo#4104"))) !== null);
@@ -257,6 +329,8 @@ try {
 	await waitForServer();
 	const signIn = await appears(ken.page, 'a[href="/auth/login"]', 45000);
 	check("a tab whose session ended lands on the sign-in screen when its stream reconnects", signIn !== null, `${signIn} ms`);
+	const oldToken = await fetch(`${base}/mcp`, { ...MCP_PING, headers: { ...MCP_PING.headers, Authorization: `Bearer ${agentToken}` } });
+	check("the new session secret also ends every agent token minted before it", oldToken.status === 401, String(oldToken.status));
 } catch (error) {
 	check("the run finished without an exception", false, String(error && error.stack ? error.stack : error));
 	console.log(serverLog.split("\n").slice(-15).join("\n"));
