@@ -99,3 +99,11 @@ export type AuthorSignalResponse =
 	| { ok: true; wroteToGitHub: boolean }
 	| { ok: false; error: "not_author" | "not_found" | "github_refused" | "nothing_to_rerequest" };
 
+/** `POST /api/agent-token`. The server keeps no copy of the token, so this response is the only place it appears. */
+export interface AgentTokenResponse {
+	/** Sent as `Authorization: Bearer <token>` to `mcpUrl`. */
+	token: string;
+	expiresAt: IsoTime;
+	mcpUrl: string;
+}
+

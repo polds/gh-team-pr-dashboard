@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ServerEvent } from "@radar/core";
+import { createAgentTokenCodec } from "./agent.ts";
 import { createBoard } from "./board.ts";
 import type { Board } from "./board.ts";
 import type { Clock, Timer } from "./clock.ts";
@@ -15,6 +16,7 @@ import { createHub } from "./hub.ts";
 import type { Hub } from "./hub.ts";
 import { errorMessage } from "./log.ts";
 import type { Logger } from "./log.ts";
+import { createMcp } from "./mcp.ts";
 import { createPresence } from "./presence.ts";
 import { createReconciler } from "./reconcile.ts";
 import type { Reconciler } from "./reconcile.ts";
@@ -92,6 +94,8 @@ export function createRadar({ config, clock, log, fetch = globalThis.fetch }: { 
 		refresher,
 		requester: mode.requester,
 		sessions: createSessionCodec({ mode: config.mode, secret: config.sessionSecret }),
+		agentTokens: createAgentTokenCodec({ mode: config.mode, secret: config.sessionSecret }),
+		mcp: createMcp({ board, clock, config }),
 		clock,
 		lastSweepAt: reconciler.lastSweepAt,
 		log,

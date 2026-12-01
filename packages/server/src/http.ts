@@ -8,7 +8,9 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { asPrId } from "@radar/core";
-import type { AuthorSignalResponse, BoardResponse, IsoTime, Person, PresenceRequest, ServerEvent } from "@radar/core";
+import type { AgentTokenResponse, AuthorSignalResponse, BoardResponse, IsoTime, Person, PresenceRequest, ServerEvent } from "@radar/core";
+import { createMembershipCache } from "./agent.ts";
+import type { AgentTokenCodec } from "./agent.ts";
 import { nowIso } from "./board.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -21,6 +23,7 @@ import { hintsFromEvent, verifySignature } from "./github/webhook.ts";
 import type { Hub } from "./hub.ts";
 import { errorMessage } from "./log.ts";
 import type { Logger } from "./log.ts";
+import type { Mcp } from "./mcp.ts";
 import type { Presence } from "./presence.ts";
 import type { Refresher } from "./refresher.ts";
 import { SESSION_HOURS, sessionExpiry } from "./session.ts";
@@ -49,6 +52,8 @@ interface CommonDeps {
 	refresher: Pick<Refresher, "mark">;
 	requester: ReviewRequester;
 	sessions: SessionCodec;
+	agentTokens: AgentTokenCodec;
+	mcp: Mcp;
 	clock: Clock;
 	lastSweepAt: () => IsoTime | null;
 	log: Logger;
@@ -67,7 +72,7 @@ const UNAUTHENTICATED = { error: "unauthenticated", loginUrl: "/auth/login" } as
 /** GitHub caps a webhook payload at 25 MB and does not deliver a larger one. */
 const WEBHOOK_MAX_BYTES = 25 * 1024 * 1024;
 
-const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz"];
+const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp"];
 
 const isReserved = (path: string) => RESERVED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
@@ -96,7 +101,7 @@ async function parseBody<T>(c: Context, schema: z.ZodType<T>): Promise<T | null>
 }
 
 export function createApp(deps: AppDeps): App {
-	const { config, board, hub, presence, refresher, requester, sessions, clock, log } = deps;
+	const { config, board, hub, presence, refresher, requester, sessions, agentTokens, mcp, clock, log } = deps;
 	const secure = config.baseUrl.startsWith("https://");
 	const app: App = new Hono();
 	const publish = (events: ServerEvent[]) => {
@@ -205,6 +210,43 @@ export function createApp(deps: AppDeps): App {
 				return unhandled;
 			}
 		}
+	});
+
+	app.post("/api/agent-token", (c) => {
+		const { token, expiresAt } = agentTokens.mint(c.get("session").login, clock.now());
+		const response: AgentTokenResponse = { token, expiresAt: nowIso(new Date(expiresAt)), mcpUrl: `${config.baseUrl}/mcp` };
+		return c.json(response, 200, { "Cache-Control": "no-store" });
+	});
+
+	/** Null in demo mode, which has no organization to leave. */
+	const membership =
+		"github" in deps
+			? createMembershipCache({
+					clock,
+					check: async (login) => isOrgMember({ token: await deps.github.installationToken(), org: config.org, login, fetch: deps.github.fetch }),
+				})
+			: null;
+
+	/** Opens only with an agent token. The session cookie and the `/api` rules do not apply here. */
+	app.all("/mcp", async (c) => {
+		const bearer = /^Bearer +(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+		const agent = bearer === undefined ? null : agentTokens.open(bearer, clock.now());
+		if (agent === null) {
+			const challenge = bearer === undefined ? 'Bearer realm="PR Review Radar"' : 'Bearer realm="PR Review Radar", error="invalid_token"';
+			const message = "Create a new agent token on the board, then send it as Authorization: Bearer <token>.";
+			return c.json({ error: "invalid_token", message, boardUrl: config.baseUrl }, 401, { "WWW-Authenticate": challenge });
+		}
+		if (membership !== null) {
+			let member: boolean;
+			try {
+				member = await membership.isMember(agent.login);
+			} catch (error) {
+				log.warn("mcp.membership_check_failed", { error: errorMessage(error) });
+				return c.json({ error: "membership_check_failed", message: "Radar could not confirm organization membership with GitHub. Try again in a minute." }, 503);
+			}
+			if (!member) return c.json({ error: "not_a_member", message: `PR Review Radar is open to members of the ${config.org} organization on GitHub.` }, 403);
+		}
+		return mcp.fetch(c.req.raw, agent.login);
 	});
 
 	app.post("/auth/logout", (c) => {
