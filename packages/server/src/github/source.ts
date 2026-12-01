@@ -3,6 +3,7 @@ import { asLogin, asTeamSlug } from "@radar/core";
 import type { Person, PrSnapshot, TeamSlug } from "@radar/core";
 import type { AppAuth } from "./appAuth.ts";
 import { collectPages, connection, graphqlRequest, isNotFound, page } from "./graphql.ts";
+import { GitHubApiError } from "./http.ts";
 import type { Fetch } from "./http.ts";
 import { CONNECTION_PAGE_QUERIES, ORG_TEAMS_QUERY, OPEN_PULL_REQUESTS_QUERY, TEAM_MEMBERS_QUERY, buildPullRequestsQuery, pullRequestAlias } from "./queries.ts";
 import { findOrgInstallation, listInstallationRepos } from "./rest.ts";
@@ -43,7 +44,6 @@ const openPullRequestSchema = z
 		isDraft: z.boolean(),
 		reviewDecision: z.string().nullable(),
 		mergeable: z.string(),
-		mergeStateStatus: z.string(),
 		reviewRequests: z.object({ totalCount: z.number().int() }).nullable(),
 		commits: connection(z.object({ commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }) })),
 	})
@@ -55,7 +55,6 @@ const openPullRequestSchema = z
 			fields.isDraft,
 			fields.reviewDecision,
 			fields.mergeable,
-			fields.mergeStateStatus,
 			reviewRequests?.totalCount ?? 0,
 			commits.at(-1)?.commit.statusCheckRollup?.state ?? null,
 		]),
@@ -78,6 +77,9 @@ const teamMembersSchema = z.object({
 });
 
 const pullRequestsSchema = z.record(z.string(), z.object({ pullRequest: z.unknown() }).nullable());
+
+/** The smallest listing page Radar retries at before it gives up on a repository. */
+export const MIN_LIST_PAGE_SIZE = 5;
 
 function pullRequestPageSchema<T extends z.ZodType>(node: T) {
 	return z
@@ -114,6 +116,7 @@ export function createGitHubSource({
 	repoDenylist,
 	fetch = globalThis.fetch,
 	batchSize = 10,
+	listPageSize = 25,
 	onFetchError = () => {},
 }: {
 	org: string;
@@ -122,6 +125,8 @@ export function createGitHubSource({
 	repoDenylist: string[];
 	fetch?: Fetch;
 	batchSize?: number;
+	/** Open pull requests per listing page. Halved down to `MIN_LIST_PAGE_SIZE` when GitHub times out. */
+	listPageSize?: number;
 	/** Called once for each ref left out of a `fetch` result, with the error from its last attempt. */
 	onFetchError?: (error: unknown, ref: PrRef) => void;
 }): GitHubSource {
@@ -141,16 +146,26 @@ export function createGitHubSource({
 	}
 
 	async function openPullRequests(owner: string, name: string): Promise<OpenPr[]> {
+		let first = listPageSize;
 		const pulls = await collectPages(async (after) => {
-			const data = await graphqlRequest({
-				token: await token(),
-				query: OPEN_PULL_REQUESTS_QUERY,
-				variables: { owner, name, after },
-				schema: openPullRequestsSchema,
-				allowErrors: isNotFound,
-				fetch,
-			});
-			return data.repository?.pullRequests ?? { nodes: [], after: null };
+			for (;;) {
+				try {
+					const data = await graphqlRequest({
+						token: await token(),
+						query: OPEN_PULL_REQUESTS_QUERY,
+						variables: { owner, name, first, after },
+						schema: openPullRequestsSchema,
+						allowErrors: isNotFound,
+						fetch,
+					});
+					return data.repository?.pullRequests ?? { nodes: [], after: null };
+				} catch (error) {
+					// GitHub answers 502 when a query outlasts its time limit. A smaller page of the same listing is
+					// cheaper, so retry it before failing the whole sweep. The smaller size holds for the rest of this repository.
+					if (!(error instanceof GitHubApiError) || error.status < 500 || first <= MIN_LIST_PAGE_SIZE) throw error;
+					first = Math.max(MIN_LIST_PAGE_SIZE, Math.floor(first / 2));
+				}
+			}
 		});
 		return pulls.map(({ number, fingerprint }) => ({ owner, name, number, fingerprint }));
 	}

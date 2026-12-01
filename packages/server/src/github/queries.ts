@@ -82,12 +82,18 @@ export function buildPullRequestsQuery(refs: readonly PrRef[]): string {
 	return `query PullRequests {\n${blocks.join("\n")}\n}`;
 }
 
-export const OPEN_PULL_REQUESTS_QUERY = `query OpenPullRequests($owner: String!, $name: String!, $after: String) {
+/**
+ * The cheap listing that decides which pull requests to fetch in full. It omits `mergeStateStatus`: GitHub computes
+ * it per pull request at read time, and on a repository with 140 open pull requests a 25-node page that asks for it
+ * outlasts GitHub's 10-second limit and returns 502. The full fetch still reads it, and a full sweep refetches every
+ * pull request, so a change that moves only that field still reaches the board.
+ */
+export const OPEN_PULL_REQUESTS_QUERY = `query OpenPullRequests($owner: String!, $name: String!, $first: Int!, $after: String) {
 	repository(owner: $owner, name: $name) {
-		pullRequests(states: OPEN, first: 100, after: $after) {
+		pullRequests(states: OPEN, first: $first, after: $after) {
 			pageInfo { hasNextPage endCursor }
 			nodes {
-				number updatedAt headRefOid isDraft reviewDecision mergeable mergeStateStatus
+				number updatedAt headRefOid isDraft reviewDecision mergeable
 				reviewRequests(first: 1) { totalCount }
 				commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 			}

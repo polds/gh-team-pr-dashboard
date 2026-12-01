@@ -13,6 +13,7 @@
 	"setup_on_update": false,
 	"default_permissions": {
 		"metadata": "read",
+		"contents": "read",
 		"pull_requests": "read",
 		"checks": "read",
 		"statuses": "read",
