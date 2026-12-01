@@ -6,5 +6,6 @@ export * from "./card.ts";
 export * from "./order.ts";
 export * from "./explain.ts";
 export * from "./mine.ts";
+export * from "./sets.ts";
 export * from "./reviewHistory.ts";
 export * from "./notify.ts";
