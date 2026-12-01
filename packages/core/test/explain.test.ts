@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { asLogin, asSha, explain, explainBlocker } from "../src/index.ts";
+import { asLogin, asSha, explain, explainBlocker, formatAgo, listOf } from "../src/index.ts";
 import type { Blocker, Reason } from "../src/index.ts";
 import { hour } from "./builders.ts";
 
@@ -85,5 +85,22 @@ describe("explainBlocker", () => {
 	] as const satisfies readonly Blocker[];
 	test.each(kinds)("%s", (blocker) => {
 		expect(explainBlocker(blocker, ["build"])).toBe(BLOCKERS[blocker]);
+	});
+});
+
+describe("formatAgo", () => {
+	test("counts back from now in the largest whole unit", () => {
+		expect(formatAgo(hoursAgo(0), NOW)).toBe("just now");
+		expect(formatAgo(hoursAgo(0.5), NOW)).toBe("30 minutes ago");
+		expect(formatAgo(hoursAgo(1), NOW)).toBe("1 hour ago");
+		expect(formatAgo(hoursAgo(49), NOW)).toBe("2 days ago");
+	});
+});
+
+describe("listOf", () => {
+	test("joins names the way a sentence does", () => {
+		expect(listOf(["ken"])).toBe("ken");
+		expect(listOf(["ken", "ana"])).toBe("ken and ana");
+		expect(listOf(["ken", "ana", "li"])).toBe("ken, ana, and li");
 	});
 });

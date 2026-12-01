@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatAgo, formatDuration, formatDurationLong, listOf } from "../src/format.ts";
-import { NOW, hoursAgo } from "./fixtures.ts";
+import { formatDuration, formatDurationLong } from "../src/format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -30,22 +29,5 @@ describe("formatDuration", () => {
 		expect(formatDurationLong(2 * DAY + 4 * HOUR)).toBe("2 days 4 hours");
 		expect(formatDurationLong(DAY + HOUR)).toBe("1 day 1 hour");
 		expect(formatDurationLong(3 * MINUTE)).toBe("3 minutes");
-	});
-});
-
-describe("formatAgo", () => {
-	test("counts back from now in the largest whole unit", () => {
-		expect(formatAgo(hoursAgo(0), NOW)).toBe("just now");
-		expect(formatAgo(hoursAgo(0.5), NOW)).toBe("30 minutes ago");
-		expect(formatAgo(hoursAgo(1), NOW)).toBe("1 hour ago");
-		expect(formatAgo(hoursAgo(49), NOW)).toBe("2 days ago");
-	});
-});
-
-describe("listOf", () => {
-	test("joins names the way a sentence does", () => {
-		expect(listOf(["ken"])).toBe("ken");
-		expect(listOf(["ken", "ana"])).toBe("ken and ana");
-		expect(listOf(["ken", "ana", "li"])).toBe("ken, ana, and li");
 	});
 });

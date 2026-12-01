@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
+import { explain } from "@radar/core";
 import type { Card } from "@radar/core";
-import { explain } from "../explain.ts";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
 import { CONFIDENCE_TEXT, COURT_TEXT, STATE_LABEL, reviewerStatusText, signalMessage } from "../labels.ts";
 import { Avatar, AvatarStack } from "./Avatar.tsx";
