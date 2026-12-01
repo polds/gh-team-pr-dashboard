@@ -64,7 +64,6 @@ function demoConfig(webDist: string): DemoConfig {
 	return { ...base, mode: "demo", demoIntervalSeconds: 0 };
 }
 
-/** GitHub as the `/mcp` gate sees it: `answer` says whether each login is a member, or fails the check. */
 function membersGitHub(answer: (login: string) => "member" | "not_member" | "fail") {
 	const status = { member: 204, not_member: 404, fail: 502 } as const;
 	return fakeFetch((request) => {
@@ -73,7 +72,6 @@ function membersGitHub(answer: (login: string) => "member" | "not_member" | "fai
 	});
 }
 
-/** A clock that moves only when the test moves it. */
 function manualClock(start: Date) {
 	let now = start.getTime();
 	const clock: Clock = { ...systemClock, now: () => new Date(now) };
@@ -112,7 +110,6 @@ function harness({
 	const mode = demo ? "demo" : "github";
 	const sessions = createSessionCodec({ mode, secret: SECRET });
 	const logger = recordingLogger();
-	/** The logins that `/mcp` let through, in order. */
 	const mcpViewers: string[] = [];
 	const mcp: Mcp = {
 		async fetch(request, viewer) {

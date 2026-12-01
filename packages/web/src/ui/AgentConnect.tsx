@@ -39,7 +39,6 @@ export function AgentConnect({ onSignedOut }: { onSignedOut(): void }) {
 	);
 }
 
-/** Holds the token only while it is open. Closing it drops the token, and nothing else keeps a copy. */
 function AgentDialog({ onClose, onSignedOut }: { onClose(): void; onSignedOut(): void }) {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 	const onCloseRef = useRef(onClose);

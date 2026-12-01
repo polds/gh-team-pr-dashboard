@@ -219,7 +219,6 @@ export function createApp(deps: AppDeps): App {
 		return c.json(response, 200, { "Cache-Control": "no-store" });
 	});
 
-	/** Null in demo mode, which has no organization to leave. */
 	const membership =
 		"github" in deps
 			? createMembershipCache({
@@ -228,7 +227,6 @@ export function createApp(deps: AppDeps): App {
 				})
 			: null;
 
-	/** Opens only with an agent token. The session cookie and the `/api` rules do not apply here. */
 	app.all("/mcp", async (c) => {
 		const bearer = /^Bearer +(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 		const agent = bearer === undefined ? null : agentTokens.open(bearer, clock.now());

@@ -14,10 +14,8 @@ export interface Session {
 	expiresAt: number;
 }
 
-/** Encrypts a value that carries its own expiry, and opens it again. */
 export interface SealedCodec<T extends { expiresAt: number }> {
 	seal(value: T): string;
-	/** Null for a value that does not decrypt, does not parse, or has expired. */
 	open(value: string, now: Date): T | null;
 }
 
@@ -36,11 +34,6 @@ const sessionSchema = z.object({
 	expiresAt: z.number(),
 });
 
-/**
- * AES-256-GCM under a key derived from the secret, the purpose, and the mode. A value sealed for one
- * purpose never opens as another, and a value sealed in demo mode never opens in GitHub mode, even
- * under the same secret.
- */
 export function createSealedCodec<T extends { expiresAt: number }>({
 	mode,
 	secret,

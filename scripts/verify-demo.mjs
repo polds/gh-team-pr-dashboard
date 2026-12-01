@@ -127,19 +127,16 @@ async function enableNotifications(page) {
 	await page.keyboard.press("Escape");
 }
 
-/** The cards of one board section, as `owner/name#number` in the order the page shows them. */
 const cardsIn = (page, section) => page.$$eval(`[data-testid="${section}"] [data-testid="card"]`, (nodes) => nodes.map((node) => node.dataset.pr));
 
 const PULL_REQUESTS_TOOL = "radar_pull_requests";
 
-/** An MCP request that is valid apart from its credentials. */
 const MCP_PING = {
 	method: "POST",
 	headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
 	body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
 };
 
-/** Connects as an agent does, with the SDK's client over HTTP and the settings the board hands out. */
 async function connectAgent(url, headers) {
 	const client = new Client({ name: "verify-demo", version: "0" });
 	await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));

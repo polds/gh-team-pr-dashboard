@@ -23,7 +23,6 @@ export function formatAgo(at: string, now: Date): string {
 	return `${plural(Math.floor(span / DAY_MS), "day")} ago`;
 }
 
-/** Says in one sentence why a pull request is in its state. The board and the agent endpoint both show this sentence. */
 export function explain(reason: Reason, now: Date): string {
 	switch (reason.kind) {
 		case "draft":

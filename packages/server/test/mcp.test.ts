@@ -23,7 +23,6 @@ const cora = person("cora");
 const renovate = person("renovate");
 const web = { slug: asTeamSlug("web"), name: "Web", members: [bob, cora] };
 
-/** Tuesday 11:00 in Los Angeles, 26 hours after `hour(0)`. */
 const NOW = new Date(hour(26));
 
 const askedOf = (reviewer: typeof bob, at = hour(0)) => ({ kind: "user", reviewer, asCodeOwner: false, requestedAt: at }) as const;

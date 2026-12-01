@@ -234,7 +234,7 @@ A token is `radar_agent_` followed by a sealed value. The prefix lets a person a
 
 ### The sets
 
-A viewer set centers on the person in the token. The other sets are the shared board, the same for every person. Each list sorts in the board order, a priority label first and then the longest wait in the state. A set that joins two lists keeps them in the order that the table gives.
+The first five sets depend on the person in the token. The lane sets are the shared board, the same for every person. Each list sorts in the board order, a priority label first and then the longest wait in the state. A set that joins two lists keeps them in the order that the table gives.
 
 | Set | Rule | Source |
 |---|---|---|

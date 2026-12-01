@@ -7,9 +7,8 @@ import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 
-/** Serves the Model Context Protocol endpoint. The caller authenticates the request and names the person the agent acts for. */
 export interface Mcp {
-	fetch(request: Request, viewer: Login): Promise<Response>;
+	fetch(request: Request, authenticatedViewer: Login): Promise<Response>;
 }
 
 export interface McpDeps {
@@ -108,7 +107,7 @@ function describeTool(org: string): string {
 		"The viewer is the person you act for. Every set is in the order to act on: priority label first, then longest wait. In a set of everyone's pull requests, the ones that a bot wrote come last.",
 		"This tool only reads. Review, enqueue, or push with your GitHub tools.",
 		"Sets:",
-		...SET_IDS.map((id) => `- ${id}: ${SETS[id].about}`),
+		...SET_IDS.map((id) => `- ${id}: ${SETS[id].description}`),
 	].join("\n");
 }
 
