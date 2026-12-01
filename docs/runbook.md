@@ -229,6 +229,69 @@ To check the chart on your machine, install `helm` and `kubeconform`, then run `
 3. In the GitHub App settings, open **Advanced** and look at **Recent Deliveries**. Each delivery shows a `202` response.
 4. Open a draft pull request in any covered repository. The card appears in the drafts group within a few seconds.
 
+## Connect an agent
+
+An agent can read the board as you over the Model Context Protocol. It can list what waits on your review, your own pull requests, the help-wanted lane, and any lane of the board. It cannot approve, comment, or merge. [Agents](./design.md#agents) in the design explains the endpoint and the token.
+
+1. Sign in to the board.
+2. Click **Connect an agent** in the header.
+3. Click **Create token**. Radar shows the token only once.
+4. Before you close the dialog, add Radar to your agent.
+
+	- For Claude Code, copy the command under **Claude Code** and run it in a terminal. It has this form.
+
+		```
+		claude mcp add --transport http radar https://radar.internal.example.com/mcp --header "Authorization: Bearer radar_agent_..."
+		```
+
+	- For another client, copy the entry under **Other MCP clients** into the client's `mcpServers` settings. It has this form.
+
+		```json
+		{
+			"mcpServers": {
+				"radar": {
+					"type": "http",
+					"url": "https://radar.internal.example.com/mcp",
+					"headers": {
+						"Authorization": "Bearer radar_agent_..."
+					}
+				}
+			}
+		}
+		```
+
+The agent gets one tool, `radar_pull_requests`.
+
+A token lasts 30 days. Signing out of the board does not end it. To replace a token, create a new one and change the agent's setting. In Claude Code, run `claude mcp remove radar` before you run the new command. In the demo, a token also stops working when the server restarts, because each start makes a new session secret.
+
+### Reach the board from the agent
+
+The agent sends its requests to `RADAR_BASE_URL/mcp` through the board's ingress. Run the agent on a machine that can reach that ingress, such as one on the internal network. The webhook ingress serves `/webhooks/github` only, so it never exposes `/mcp`. If the board's certificate comes from an internal certificate authority, the machine that runs the agent must trust that authority.
+
+### When `/mcp` refuses a request
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `401` | The request has no agent token, or the token is malformed, expired, or was created before the session secret changed. A session cookie alone also gets `401`. | Create a new token on the board. |
+| `403` | The person who created the token is no longer a member of the organization. | Nothing. Radar is open to members only. |
+| `503` | Radar could not ask GitHub about the person's membership. Radar does not remember a failed check. | Try again in a minute. |
+
+### End every agent token
+
+Radar keeps no list of tokens, so it cannot end one token. To end every token, change the session secret. A new session secret also signs everyone out of the board.
+
+1. Run the install command again with a new `sessionSecret` of at least 32 characters. Generate it with `openssl rand -hex 32`.
+
+	```
+	--set sessionSecret=NEW_VALUE
+	```
+
+2. Restart the pod. The chart does not restart it when only the session secret changes.
+
+	```
+	kubectl -n pr-review-radar rollout restart deployment/radar-pr-review-radar
+	```
+
 ## When something is wrong
 
 | Symptom | Cause and fix |
@@ -251,4 +314,4 @@ Each person can fall back to a saved view on `github.com/pulls` with the query `
 
 Generate the new value in the GitHub App settings, then run the install command again with the new value. The pod restarts by itself, because the chart stamps the pod with a checksum of the credentials. With `existingSecret`, update that Secret and run `kubectl -n pr-review-radar rollout restart deployment/radar-pr-review-radar`.
 
-To sign everyone out, set a new `sessionSecret`.
+To sign everyone out and end every agent token, follow [End every agent token](#end-every-agent-token).

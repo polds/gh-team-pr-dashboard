@@ -5,14 +5,15 @@ A live, shared board of every open pull request in one GitHub organization, with
 ## Hard rules
 
 - GitHub stays the review tool. Radar never approves, comments, or merges. The one write is an author-started re-request of review.
+- The agent endpoint, `/mcp`, only reads. No tool takes a login, so no answer centers on another person.
 - No per-person metrics, rankings, or "blocked by" lists. The server stores no state history.
 - Presence and notifications are off until the user turns them on.
 - No secrets in git. Configuration comes from environment variables. See `docs/runbook.md`.
 
 ## Layout
 
-- `packages/core` is the domain: snapshot types, `derive`, ordering, Mine, notification rules. It is pure and has no dependencies. Change state rules here, and update the tables in `docs/design.md` in the same commit.
-- `packages/server` is the GitHub App client, webhook receiver, reconcile sweep, SSE hub, auth, presence, and the demo source.
+- `packages/core` is the domain: snapshot types, `derive`, ordering, Mine, notification rules, the agent sets (`SETS`), and `explain`. It is pure and has no dependencies. Change state rules here, and update the tables in `docs/design.md` in the same commit.
+- `packages/server` is the GitHub App client, webhook receiver, reconcile sweep, SSE hub, auth, agent tokens, the `/mcp` endpoint, presence, and the demo source.
 - `packages/web` is the React board.
 - `deploy` holds the Dockerfile, the Helm chart in `deploy/helm/pr-review-radar`, and the GitHub App manifest. The chart is the only description of the Kubernetes resources. `.github/workflows/ci.yml` publishes the image and the chart to GHCR. To release, run the `release` workflow, which tags `main` and starts that pipeline on the tag.
 

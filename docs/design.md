@@ -34,14 +34,16 @@ GitHub ──webhook──▶ /webhooks/github ──▶ dirty queue (debounce p
                                             │
                                             ▼
                                  board (in-memory cards) ──diff──▶ SSE hub ──▶ browsers
-                                                                       ▲
-                               presence (in-memory, opt-in) ───────────┘
+                                 │                                     ▲
+                                 │    presence (in-memory, opt-in) ────┘
+                                 │
+                                 └──▶ SETS, read on each request ──▶ /mcp (agent token) ──▶ agents
 ```
 
 The repository has three packages.
 
-- `packages/core` holds the domain. It has no dependencies and no I/O. It contains the snapshot types, `derive`, the card ordering, the Mine filter, the help-wanted rule, and the notification rules.
-- `packages/server` holds the GitHub App client, the webhook receiver, the reconcile sweep, the SSE hub, the session and OAuth code, presence, and a demo source.
+- `packages/core` holds the domain. It has no dependencies and no I/O. It contains the snapshot types, `derive`, the card ordering, the Mine filter, the help-wanted rule, the notification rules, the pull request sets that agents ask for (`SETS`), and `explain`, which words the reasons for the board and for agents.
+- `packages/server` holds the GitHub App client, the webhook receiver, the reconcile sweep, the SSE hub, the session and OAuth code, presence, the agent token, the `/mcp` endpoint, and a demo source.
 - `packages/web` holds the React board.
 
 ### Ingest
@@ -168,7 +170,7 @@ The server writes one small JSON file on a persistent volume.
 - Two counters for the heuristic: confirmed and rejected.
 - For each pull request, the head SHA at which its one heuristic outcome was counted. A card counts at most once per head, across restarts. The record goes when the head moves or the pull request leaves the board.
 
-The file holds no per-person history. Sessions live in an encrypted cookie. Notification rules and the presence switch live in the browser's local storage. Losing the file costs the author signals and makes time-in-state fall back to the estimate.
+The file holds no per-person history. Sessions live in an encrypted cookie. The server stores nothing about agent tokens. Each token carries its login and expiry inside its own encryption. The `/mcp` membership answers live in memory for at most an hour. Notification rules and the presence switch live in the browser's local storage. Losing the file costs the author signals and makes time-in-state fall back to the estimate.
 
 The server runs as one replica, because the board lives in memory. A second replica would need a shared event bus. A team-sized tool does not need one.
 
@@ -203,10 +205,78 @@ The rules are a pure function in `packages/core`.
 - Quiet hours hold notifications and deliver one summary when quiet hours end.
 - Digest mode batches notifications and delivers one summary per interval.
 
+## Agents
+
+An agent can ask Radar for one of the sets of pull requests that the board already shows, for the person it acts for. For example, it asks what waits on that person's review. It gets the same pull requests as the person's Mine section, in the same order, with the reasons that the cards show. Then it does the work with its own GitHub tools.
+
+The endpoint is `/mcp` on the Radar server. It speaks the Model Context Protocol over Streamable HTTP and offers one tool, `radar_pull_requests`. The tool takes `set`, the name of a set, and `limit`, the most pull requests to return. The limit defaults to 20 and is at most 100. The answer names the viewer, gives `total`, the size of the whole set, and lists the pull requests. Each pull request carries its repository, number, title, URL, author, state, whole hours in the state, and the reasons in the card's words. Optional fields name the failing checks, the team or code owner route of the viewer's review request, a priority label, a bot author, and a merge that needs no help because the pull request is in the merge queue or has auto-merge on. A `likely_ready_for_rereview` pull request carries its confidence, so an agent can tell the guess from a fact.
+
+The unit tests connect a client of the 2026-07-28 revision of the protocol and a client of a 2025 revision.
+
+### The endpoint only reads
+
+GitHub stays the review tool. The one tool carries the `readOnlyHint` annotation and changes nothing. An agent that should merge a pull request, push a fix, or leave a review does it with its own GitHub tools and its own GitHub credentials. Radar tells it which pull request and why. The tool description and the server's instructions both tell the agent so.
+
+### How a person connects an agent
+
+A signed-in person clicks **Connect an agent** in the header, then **Create token**. The dialog shows the token once, with a `claude mcp add` command for Claude Code and an `mcpServers` entry for other clients. Both carry the board's `/mcp` URL and the token. Radar creates nothing before the click, and closing the dialog drops the token. The runbook section [Connect an agent](./runbook.md#connect-an-agent) has the steps.
+
+### The agent token
+
+A token is `radar_agent_` followed by a sealed value. The prefix lets a person and a secret scanner recognize it.
+
+- It holds a login and an expiry, and nothing else. It holds no GitHub token, so the agent can read the board and write nowhere.
+- It lasts 30 days. The lifetime is a constant in `packages/server/src/agent.ts`, not a setting.
+- It is sealed with AES-256-GCM under its own key, which HKDF derives from the session secret, the purpose, and the mode. A token never opens as a session cookie, a session cookie never opens `/mcp`, and a token made in demo mode never opens a server in GitHub mode.
+- The server stores nothing about tokens, so it cannot list them or end one of them.
+- In GitHub mode, `/mcp` asks GitHub with the installation token whether the login is still a member of the organization, and trusts each answer for at most an hour. A person who leaves the organization loses agent access within the hour. A failed check is not cached, and the request gets `503`. Demo mode has no organization and checks nothing.
+- Signing out of the board does not end a token. Rotating the session secret ends every token, and it signs everyone out of the board too.
+
+### The sets
+
+A viewer set centers on the person in the token. The other sets are the shared board, the same for every person. Each list sorts in the board order, a priority label first and then the longest wait in the state. A set that joins two lists keeps them in the order that the table gives.
+
+| Set | Rule | Source |
+|---|---|---|
+| `needs_my_review` | Mine's "Waiting on you" list, then its "Requested of your team" list. The first holds pull requests that wait on the viewer directly. The second holds those that reach the viewer only through a team request. | Mine |
+| `my_turn` | Mine's "Your pull requests: your move" list. It holds the viewer's open pull requests, drafts left out, on which the viewer is an actor. | Mine |
+| `waiting_on_others` | Mine's "Your pull requests: waiting on others" list. It holds the viewer's open pull requests, drafts left out, on which the viewer is not an actor. | Mine |
+| `my_failing_checks` | The viewer's pull requests that are not merged or closed and have at least one failing check, required or not. Drafts count. | New |
+| `help_wanted` | The help-wanted lane, without the viewer's own pull requests. | The help-wanted rule. Leaving out the viewer's own is new. |
+| `needs_review`, `in_review`, `changes_requested`, `likely_ready_for_rereview`, `approved_blocked`, `ready_to_merge` | The lane as the board shows it, then the bot pull requests in the same state from the bot group. | The lanes. Adding the bot pull requests is new. |
+
+`npm run verify:demo` checks in a browser that `needs_my_review`, `my_turn`, and `waiting_on_others` match one demo person's Mine section item for item, and that `ready_to_merge` matches its lane after a demo step moves a card there.
+
+### What the endpoint leaves out on purpose
+
+- No query about another person. The viewer is the login in the token, and no set takes a login. An agent cannot ask for another person's Mine.
+- No counts per person and no ranking. `total` is the size of the one set that the agent asked for.
+- No unknown argument. The input is strict, so a call with an extra argument such as `login` gets an error. Without that rule the answer would look like an answer about that person.
+
+### Where the endpoint runs
+
+| | An HTTP route on the server | A stdio program that calls the server |
+|---|---|---|
+| Where it runs | In the Radar server, at `/mcp`. | On each person's machine. The agent starts it. |
+| What it reads | The in-memory board, through `SETS`, which uses the board's own order. | `/api/board` over HTTP, so it needs its own credential for the board anyway. |
+| What a person installs | Nothing. They paste a URL and a token. | A program on every machine, kept up to date. |
+
+Radar uses the HTTP route. Both shapes need the agent's machine to reach the board, so the program adds an install and gains nothing.
+
+### What the agent holds
+
+| | A token that Radar makes | The person's GitHub token | MCP OAuth |
+|---|---|---|---|
+| What it can do | Read the board as one person. | Anything the person can do on GitHub. | Read the board as one person. |
+| What Radar must build | Seal and open, and an hourly membership check. | A call to GitHub to learn who owns each token. Radar would hold a credential that can write on every request. | An OAuth authorization server in front of GitHub sign-in, with metadata, client registration, and token endpoints. |
+| What a person does | Copies a token from the board every 30 days. | Makes a GitHub token and pastes it. | Signs in through the browser when the client asks. |
+
+Radar makes its own token. It names one person, it cannot write to GitHub, and it needs no storage. The cost is no way to end one token, and a copy step every 30 days. `/.well-known` answers `404`, so a client that probes for OAuth metadata after a `401` learns that Radar has none.
+
 ## Answers to the open questions
 
 1. **GitHub App permissions.** The read-only set is Metadata read, Contents read, Pull requests read, Checks read, Commit statuses read, and organization Members read. Contents read is needed because GitHub's GraphQL API returns "Resource not accessible by integration" for any `Commit` object without it, and Radar reads the head commit's date and check rollup. Radar never reads code or `CODEOWNERS`. It needs no Administration permission, because `reviewDecision`, `mergeStateStatus`, and the required flag on each check already carry the branch protection result. The optional re-request needs Pull requests write. Ask the admins for the read-only set first. Add the write permission only if the team wants the one-click re-request. Without it the card links to GitHub.
-2. **Auth.** Sign-in uses the GitHub App's own OAuth flow, so there is one credential set and no separate OAuth app. After sign-in the server checks organization membership with the installation token. A non-member gets a 403 page. The check runs at sign-in only, and a session lasts at most 8 hours, so a person who leaves the organization loses access within 8 hours. The session keeps the user's GitHub token only when the one-click re-request is on, because nothing else needs it.
+2. **Auth.** Sign-in uses the GitHub App's own OAuth flow, so there is one credential set and no separate OAuth app. After sign-in the server checks organization membership with the installation token. A non-member gets a 403 page. The board checks at sign-in only, and a session lasts at most 8 hours, so a person who leaves the organization loses the board within 8 hours. The session keeps the user's GitHub token only when the one-click re-request is on, because nothing else needs it. An agent uses its own token, which a signed-in person creates on the board and which holds no GitHub token. `/mcp` checks that person's membership again at most once an hour, so the agent loses access within an hour of the person leaving. See [Agents](#agents).
 3. **Hosting.** One Deployment with one replica on the existing GKE cluster, a 1 GiB volume, an internal ingress for the board, and a second ingress that exposes only `/webhooks/github` to GitHub. The Helm chart in `deploy/helm/pr-review-radar` installs all of it, and `docs/runbook.md` has the GKE values.
 4. **Repository scope.** The scope is the set of repositories that the installation covers. Start with the whole organization, because the monorepo and the small repositories have the same problem. `RADAR_REPO_DENYLIST` removes noisy repositories. Archived repositories are skipped.
 5. **Team and CODEOWNERS requests.** A team request shows for every member of the team in a separate "Requested of your team" list in Mine, below the direct requests. It does not notify unless the user opts in. When any member reviews, GitHub drops the team request and the entry leaves everyone's list. A code owner request carries a badge.
@@ -233,5 +303,7 @@ Two reviewers tried to break the first build and had to prove each finding with 
 - Radar has not run against a real organization, or against GitHub at all. The nine GraphQL queries are validated against GitHub's public schema, and the pipeline is verified against a simulated source and a fake GitHub in tests. The first run against a real installation will show whether a GitHub App with only the listed permissions can read every selected field.
 - CI installs the Helm chart on a kind cluster, and the image runs as a non-root user with a read-only root file system and a 512 MiB limit. Nobody has installed the chart on a GKE cluster, so the GKE-only resources (`BackendConfig`, `ManagedCertificate`, the two ingress classes) are rendered and never applied.
 - The heuristic's precision is unmeasured until the team uses it.
+- No MCP client other than the SDK's own, `@modelcontextprotocol/client`, has connected to `/mcp`. The unit tests and `npm run verify:demo` use it. Nobody has tried Claude Code or another agent against a running board.
+- The 30-day lifetime of an agent token is a choice that nobody has reviewed.
 - The GraphQL cost of a sweep is an estimate from GitHub's cost formula, not a measurement.
 - The "Slack gets quieter" outcome in the brief needs a baseline count of review-request messages in the channel before rollout.
