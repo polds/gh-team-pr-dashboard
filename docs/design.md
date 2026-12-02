@@ -226,11 +226,40 @@ A signed-in person clicks **Connect an agent** in the header, then **Create toke
 A token is `radar_agent_` followed by a sealed value. The prefix lets a person and a secret scanner recognize it.
 
 - It holds a login and an expiry, and nothing else. It holds no GitHub token, so the agent can read the board and write nowhere.
-- It lasts 30 days. The lifetime is a constant in `packages/server/src/agent.ts`, not a setting.
+- It lasts 30 days. The lifetime is a constant, `AGENT_TOKEN_DAYS` in `packages/server/src/agent.ts`, not a setting. The repository owner chose 30 days on 2 December 2026.
 - It is sealed with AES-256-GCM under its own key, which HKDF derives from the session secret, the purpose, and the mode. A token never opens as a session cookie, a session cookie never opens `/mcp`, and a token made in demo mode never opens a server in GitHub mode.
-- The server stores nothing about tokens, so it cannot list them or end one of them.
+- The server stores nothing about tokens, so it cannot list them or end one of them. [Ending one agent token](#ending-one-agent-token) records that decision.
 - In GitHub mode, `/mcp` asks GitHub with the installation token whether the login is still a member of the organization, and trusts each answer for at most an hour. A person who leaves the organization loses agent access within the hour. A failed check is not cached, and the request gets `503`. Demo mode has no organization and checks nothing.
 - Signing out of the board does not end a token. Rotating the session secret ends every token, and it signs everyone out of the board too.
+
+### Ending one agent token
+
+Radar cannot end one token. The repository owner accepted that on 2 December 2026. This section is the record to come back to.
+
+Three things end a token today.
+
+- The token expires, 30 days after a person created it.
+- The person leaves the organization. `/mcp` refuses the token within the hour.
+- An operator changes the session secret. Every token ends, and everyone is signed out of the board. The runbook section [End every agent token](./runbook.md#end-every-agent-token) has the steps.
+
+The decision rests on three facts. A token only reads the board. The board sits behind an internal ingress. Ending one token needs state on the server for each person or each token, and [What the server stores](#what-the-server-stores) keeps that file small on purpose.
+
+Revisit the decision when one of these becomes true.
+
+- A token leaks, and signing everyone out to end it costs too much.
+- The board becomes reachable from outside the internal network.
+- A token can do more than read.
+
+Two ways to add it:
+
+| | A not-before time for each person | A list of ended tokens |
+|---|---|---|
+| What a person does | Clicks "End my agent tokens". Every token that the person created before that moment stops working. | Picks one token from a list and ends it. |
+| What the server stores | One time for each person who clicked, in the state file. | An id for each ended token, until that token would have expired. Listing tokens also needs a record of every token created. |
+| Change to the token | None. A token's creation time is its expiry minus `AGENT_TOKEN_DAYS`, so the gate can compare it with the stored time. | An id in the sealed payload, so tokens created before the change need a second format. |
+| Change to the gate | One lookup by login in `/mcp`, beside the membership check. | One lookup by id. |
+
+The not-before time is the smaller change. It needs one `POST` route under `/api`, one map in `packages/server/src/store.ts`, one comparison in the `/mcp` gate, and a button in the "Connect an agent" dialog. "The server stores nothing about tokens" would then read "one time for each person, and no token".
 
 ### The sets
 
@@ -312,12 +341,19 @@ Two reviewers tried to break the first build and had to prove each finding with 
 - The heuristic totals count one outcome for each pull request and head commit.
 - Both ingresses serve HTTPS.
 
+## Decisions to revisit
+
+Each entry is a choice that works today and has a known cost. The linked section says what would change the answer.
+
+- One agent token cannot be ended alone. See [Ending one agent token](#ending-one-agent-token).
+- An agent token lasts 30 days, a constant and not a setting. See [The agent token](#the-agent-token).
+- Notifications need an open tab, because Web Push is deferred. See [Notifications](#notifications).
+
 ## What stays unproven
 
 - Radar has not run against a real organization, or against GitHub at all. The nine GraphQL queries are validated against GitHub's public schema, and the pipeline is verified against a simulated source and a fake GitHub in tests. The first run against a real installation will show whether a GitHub App with only the listed permissions can read every selected field.
 - CI installs the Helm chart on a kind cluster, and the image runs as a non-root user with a read-only root file system and a 512 MiB limit. Nobody has installed the chart on a GKE cluster, so the GKE-only resources (`BackendConfig`, `ManagedCertificate`, the two ingress classes) are rendered and never applied.
 - The heuristic's precision is unmeasured until the team uses it.
 - No MCP client other than the SDK's own, `@modelcontextprotocol/client`, has connected to `/mcp`. The unit tests and `npm run verify:demo` use it. Nobody has tried Claude Code or another agent against a running board.
-- The 30-day lifetime of an agent token is a choice that nobody has reviewed.
 - The GraphQL cost of a sweep is an estimate from GitHub's cost formula, not a measurement.
 - The "Slack gets quieter" outcome in the brief needs a baseline count of review-request messages in the channel before rollout.
