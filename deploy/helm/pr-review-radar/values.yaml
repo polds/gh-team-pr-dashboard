@@ -57,7 +57,8 @@ gke:
   # A Google-managed certificate for webhookIngress.host.
   managedCertificate: false
 
-# Author signals and time-in-state live here. Without it they reset when the pod restarts.
+# Author signals, time-in-state, and the times at which people ended their agent tokens live here.
+# Without it they reset when the pod restarts, and an agent token that a person ended works again.
 persistence:
   enabled: true
   size: 1Gi

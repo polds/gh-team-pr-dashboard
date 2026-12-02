@@ -122,6 +122,28 @@ describe("agent tokens", () => {
 		expect(agentTokens.open(tied, at(3_001))).toBeNull();
 	});
 
+	it("keeps every token created after an end alive and ends every token created before one, even inside one millisecond", () => {
+		const { tokens: agentTokens } = tokens();
+		const now = at(3_000);
+		agentTokens.endAll(ana, now);
+		const afterFirstEnd = agentTokens.mint(ana, now).token;
+		expect(agentTokens.open(afterFirstEnd, now)).toMatchObject({ login: "ana" });
+
+		agentTokens.endAll(ana, now);
+		expect(agentTokens.open(afterFirstEnd, now)).toBeNull();
+		const afterSecondEnd = agentTokens.mint(ana, now).token;
+		expect(agentTokens.open(afterSecondEnd, now)).toMatchObject({ login: "ana" });
+	});
+
+	it("ends a person's tokens whatever case GitHub gave their login when each token was created", () => {
+		const { tokens: agentTokens } = tokens();
+		const asAna = agentTokens.mint(asLogin("Ana"), at(1_000)).token;
+		const asBob = agentTokens.mint(bob, at(1_000)).token;
+		agentTokens.endAll(asLogin("ana"), at(2_000));
+		expect(agentTokens.open(asAna, at(2_001))).toBeNull();
+		expect(agentTokens.open(asBob, at(2_001))).toMatchObject({ login: "bob" });
+	});
+
 	it("keeps the tokens ended when a later end comes with an earlier clock", () => {
 		const { tokens: agentTokens } = tokens();
 		const token = agentTokens.mint(ana, at(2_000)).token;

@@ -45,20 +45,26 @@ export function createAgentTokens({
 	store: Pick<Store, "tokensEndedAt" | "endTokens" | "forgetTokenEndsBefore">;
 }): AgentTokens {
 	const sealed = createSealedCodec({ mode, secret, purpose: "agent token v1", schema: agentTokenSchema });
+	/** GitHub logins ignore case, and a person can change the case of theirs between two sign-ins. */
+	const personOf = (login: Login) => asLogin(login.toLowerCase());
+	const endedAt = (login: Login) => store.tokensEndedAt(personOf(login));
+	/** The clock, or one millisecond past the person's last end when the clock has not moved since. A token or an end that follows an end is then never tied with it. */
+	const afterLastEnd = (login: Login, now: Date) => Math.max(now.getTime(), (endedAt(login) ?? Number.NEGATIVE_INFINITY) + 1);
+
 	return {
 		mint(login, now) {
-			const issuedAt = now.getTime();
+			const issuedAt = afterLastEnd(login, now);
 			const expiresAt = issuedAt + TOKEN_LIFE_MS;
 			return { token: `${AGENT_TOKEN_PREFIX}${sealed.seal({ login, issuedAt, expiresAt })}`, expiresAt };
 		},
 		open(token, now) {
 			const opened = token.startsWith(AGENT_TOKEN_PREFIX) ? sealed.open(token.slice(AGENT_TOKEN_PREFIX.length), now) : null;
 			if (opened === null || opened.expiresAt - opened.issuedAt > TOKEN_LIFE_MS) return null;
-			const endedAt = store.tokensEndedAt(opened.login);
-			return endedAt !== null && opened.issuedAt <= endedAt ? null : opened;
+			const ended = endedAt(opened.login);
+			return ended !== null && opened.issuedAt <= ended ? null : opened;
 		},
 		endAll(login, now) {
-			const saved = store.endTokens(login, now.getTime());
+			const saved = store.endTokens(personOf(login), afterLastEnd(login, now));
 			store.forgetTokenEndsBefore(now.getTime() - TOKEN_LIFE_MS);
 			return saved;
 		},

@@ -248,11 +248,12 @@ The first one works like this.
 
 - A token carries the time it was created, sealed with its login and expiry.
 - `POST /api/agent-token/end-all` stores the current time for the signed-in person in the state file. Only a session can call it. An agent token cannot.
-- The `/mcp` gate refuses a token that was created at or before the stored time. A token created in the same millisecond as the end counts as ended.
-- The store writes the time to the file at once, without its usual one-second delay. A crash right after the click cannot bring the tokens back.
+- The `/mcp` gate refuses a token that was created at or before the stored time. A token created before an end in the same millisecond is ended. A token created after an end is never tied with it, because Radar stamps it one millisecond later when the clock has not moved.
+- The stored time is keyed by the login in lower case. GitHub logins ignore case, so a person who changes the case of their login still ends the tokens they created under the old spelling.
+- The store writes the time to the file at once, without its usual one-second delay. A crash right after the click cannot bring the tokens back. When the write fails, the route answers `503` and the dialog says that the tokens may still work.
 - Radar forgets a stored time once it is older than 30 days, the next time anyone ends tokens. Every token that the time covered has expired by then. To keep that true, the gate also refuses a token whose life is longer than `AGENT_TOKEN_DAYS`. A later release that shortens the lifetime therefore takes effect at once.
 
-The cost is state. The state file holds one time for each person who ended tokens. If the file is lost, the times go with it, and a token that a person ended works again until it expires. After losing the file, change the session secret. Demo mode keeps the times in memory, so a restart loses them, and a restart also makes a new session secret.
+The cost is state. The state file holds one time for each person who ended tokens. If the file is lost, the times go with it, and a token that a person ended works again until it expires. After losing the file, change the session secret. A release installed with `persistence.enabled=false` loses the file at every pod restart, so there an end holds only until the next restart. Demo mode keeps the times in memory, so a restart loses them, and a restart also makes a new session secret.
 
 Radar still cannot end one token and keep the person's others. The repository owner accepted that on 2 December 2026. Ending one token needs an id in each token and a list of ended ids, and choosing one needs a record of every token created. Revisit the decision when one of these becomes true.
 
@@ -293,6 +294,8 @@ Two reviewers tried to break the endpoint and had to prove each finding with a r
 - A drag that began inside the "Connect an agent" dialog and ended outside closed it and dropped the token. The dialog now closes only on a press that begins outside it.
 
 The review also found two problems that the endpoint did not cause. `/api` had no cap on a request body either, and 70 half-sent 4 MB bodies under one session cookie raised the server's memory from 120 MB to 389 MB. `/api` now caps the body at 16 KiB, and the same run ends at 155 MB. The Helm chart did not restart the pod when only the session secret changed, so a new secret ended no token. The chart now stamps the pod with a checksum of that value.
+
+A third reviewer attacked the end of tokens and proved three more failures, each fixed with a test that failed first. A token created just after an end, in the same millisecond, was dead for its whole life: 1,877 of 2,000 in a tight loop, and 32 of 500 against a running server. An end missed a token that was created under another case of the same login. A failed write of the state file still answered `204`.
 
 The reviewers also tried these and did not break them: a session cookie, a demo token, an expired token, and a token in the query string against `/mcp`. An agent token against `/api`. 1,680 concurrent answers for six viewers, with none for the wrong viewer. Malformed JSON, deep nesting, oversized batches, and unknown methods.
 
