@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import type { Card } from "@radar/core";
 import { explain } from "../explain.ts";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
-import { CONFIDENCE_TEXT, COURT_TEXT, STATE_LABEL, reviewerStatusText, signalMessage } from "../labels.ts";
+import { CONFIDENCE_TEXT, COURT_TEXT, MARKED_READY_TEXT, SIGNAL_TITLE, STATE_LABEL, reviewerStatusText, signalMessage } from "../labels.ts";
 import { Avatar, AvatarStack } from "./Avatar.tsx";
 import { useRadar } from "./context.ts";
 import { CheckIcon, ChevronRightIcon, CrossIcon, DashIcon, EyeIcon, FlagIcon, PendingIcon, ReviewerMark, SparkIcon } from "./icons.tsx";
@@ -205,20 +205,39 @@ export function AuthorSignal({ card }: { card: Card }) {
 	const env = useRadar();
 	const { state } = card.derived;
 	if (card.author.login !== env.viewer.login) return null;
+	const { rerequestEnabled } = env.config;
 	const status = env.signalOf(card.id);
 	const sending = status !== undefined && status.result === null;
-	const message = status === undefined || status.result === null ? null : signalMessage(status.kind, status.result);
+	const marked = card.derived.reasons.some((reason) => reason.kind === "author_says_ready");
+	const repeatsMark = marked && status?.kind === "ready" && status.result?.ok === true;
+	const message = status === undefined || status.result === null || repeatsMark ? null : signalMessage(status.kind, status.result);
 	const canSignal = state === "likely_ready_for_rereview" || state === "changes_requested";
+	// With the write permission, a mark stored before it was granted can still become a real re-request.
+	const offerReady = canSignal && (rerequestEnabled || !marked);
 	if (!canSignal && message === null) return null;
 	return (
 		<div className="signal">
+			{marked && (
+				<p className="signal-marked" data-testid="signal-marked">
+					{MARKED_READY_TEXT}
+				</p>
+			)}
 			{canSignal && (
 				<div className="signal-buttons">
-					<button type="button" className="button button-primary" data-testid="signal-ready" disabled={sending} onClick={() => env.sendSignal(card.id, "ready")}>
-						{sending && status.kind === "ready" ? "Sending…" : env.config.rerequestEnabled ? "Re-request review on GitHub" : "Ready for another look"}
-					</button>
+					{offerReady && (
+						<button
+							type="button"
+							className="button button-primary"
+							data-testid="signal-ready"
+							title={rerequestEnabled ? SIGNAL_TITLE.rerequest : SIGNAL_TITLE.markReady}
+							disabled={sending}
+							onClick={() => env.sendSignal(card.id, "ready")}
+						>
+							{sending && status.kind === "ready" ? "Sending…" : rerequestEnabled ? "Re-request review on GitHub" : "Ready for another look"}
+						</button>
+					)}
 					{state === "likely_ready_for_rereview" && (
-						<button type="button" className="button" data-testid="signal-not-ready" disabled={sending} onClick={() => env.sendSignal(card.id, "not_ready")}>
+						<button type="button" className="button" data-testid="signal-not-ready" title={SIGNAL_TITLE.notReady} disabled={sending} onClick={() => env.sendSignal(card.id, "not_ready")}>
 							{sending && status.kind === "not_ready" ? "Sending…" : "Not ready yet"}
 						</button>
 					)}
