@@ -262,7 +262,7 @@ An agent can read the board as you over the Model Context Protocol. It can list 
 
 The agent gets one tool, `radar_pull_requests`.
 
-A token lasts 30 days. Signing out of the board does not end it. To replace a token, create a new one and change the agent's setting. In Claude Code, run `claude mcp remove radar` before you run the new command. In the demo, a token also stops working when the server restarts, because each start makes a new session secret.
+A token lasts 30 days. Signing out of the board does not end it. To end it sooner, follow [End your own agent tokens](#end-your-own-agent-tokens). To replace a token, create a new one and change the agent's setting. In Claude Code, run `claude mcp remove radar` before you run the new command. In the demo, a token also stops working when the server restarts, because each start makes a new session secret.
 
 ### Reach the board from the agent
 
@@ -272,14 +272,23 @@ The agent sends its requests to `RADAR_BASE_URL/mcp` through the board's ingress
 
 | Status | Meaning | What to do |
 |---|---|---|
-| `401` | The request has no agent token, or the token is malformed, expired, or was created before the session secret changed. A session cookie alone also gets `401`. | Create a new token on the board. |
+| `401` | The request has no agent token, or the token is malformed, expired, ended by its person, or was created before the session secret changed. A session cookie alone also gets `401`. | Create a new token on the board. |
 | `403` | The person who created the token is no longer a member of the organization. | Nothing. Radar is open to members only. |
 | `413` | The request body is over 64 KiB. No tool call needs that much. | Send fewer calls in one batch. |
 | `503` | Radar could not ask GitHub about the person's membership. Radar does not remember a failed check. | Try again in a minute. |
 
+### End your own agent tokens
+
+Do this when you lose a token or stop using an agent. Radar ends every token that you created. It cannot end only one.
+
+1. Sign in to the board.
+2. Click **Connect an agent** in the header.
+3. Click **End my agent tokens**, then **End my tokens**. Every agent you connected now gets `401`. Other people's agents keep working.
+4. For each agent you still use, click **Create token** and change the agent's setting.
+
 ### End every agent token
 
-Radar keeps no list of tokens, so it cannot end one token. [Ending one agent token](./design.md#ending-one-agent-token) in the design says why, and what it would take to change. To end every token, change the session secret. A new session secret also signs everyone out of the board.
+To end every person's tokens at once, change the session secret. A new session secret also signs everyone out of the board. Do this too after the state file is lost, because the file holds the times at which people ended their tokens. [Ending agent tokens](./design.md#ending-agent-tokens) in the design explains.
 
 Run the install command again with a new `sessionSecret` of at least 32 characters. Generate it with `openssl rand -hex 32`.
 

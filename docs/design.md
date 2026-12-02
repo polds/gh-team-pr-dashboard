@@ -168,9 +168,10 @@ The server writes one small JSON file on a persistent volume.
 - The author signals, keyed by pull request and head SHA.
 - The observed state-entry time for each open pull request.
 - Two counters for the heuristic: confirmed and rejected.
+- For each person who ended their agent tokens, the time of the last end. Radar forgets a time that is older than 30 days the next time anyone ends tokens. See [Ending agent tokens](#ending-agent-tokens).
 - For each pull request, the head SHA at which its one heuristic outcome was counted. A card counts at most once per head, across restarts. The record goes when the head moves or the pull request leaves the board.
 
-The file holds no per-person history. Sessions live in an encrypted cookie. The server stores nothing about agent tokens. Each token carries its login and expiry inside its own encryption. The `/mcp` membership answers live in memory for at most an hour. Notification rules and the presence switch live in the browser's local storage. Losing the file costs the author signals and makes time-in-state fall back to the estimate.
+The file holds no history. The one thing it holds about a person is the time they last ended their agent tokens. Sessions live in an encrypted cookie. The server stores no agent token. Each token carries its login, creation time, and expiry inside its own encryption. The `/mcp` membership answers live in memory for at most an hour. Notification rules and the presence switch live in the browser's local storage. Losing the file costs the author signals, makes time-in-state fall back to the estimate, and lets an agent token that its person ended work again until it expires.
 
 The server runs as one replica, because the board lives in memory. A second replica would need a shared event bus. A team-sized tool does not need one.
 
@@ -225,41 +226,38 @@ A signed-in person clicks **Connect an agent** in the header, then **Create toke
 
 A token is `radar_agent_` followed by a sealed value. The prefix lets a person and a secret scanner recognize it.
 
-- It holds a login and an expiry, and nothing else. It holds no GitHub token, so the agent can read the board and write nowhere.
+- It holds a login, the time it was created, and an expiry, and nothing else. It holds no GitHub token, so the agent can read the board and write nowhere.
 - It lasts 30 days. The lifetime is a constant, `AGENT_TOKEN_DAYS` in `packages/server/src/agent.ts`, not a setting. The repository owner chose 30 days on 2 December 2026.
 - It is sealed with AES-256-GCM under its own key, which HKDF derives from the session secret, the purpose, and the mode. A token never opens as a session cookie, a session cookie never opens `/mcp`, and a token made in demo mode never opens a server in GitHub mode.
-- The server stores nothing about tokens, so it cannot list them or end one of them. [Ending one agent token](#ending-one-agent-token) records that decision.
+- The server stores no token and no list of tokens. It stores one time for each person who ends their tokens. [Ending agent tokens](#ending-agent-tokens) explains.
 - In GitHub mode, `/mcp` asks GitHub with the installation token whether the login is still a member of the organization, and trusts each answer for at most an hour. A person who leaves the organization loses agent access within the hour. A failed check is not cached, and the request gets `503`. Demo mode has no organization and checks nothing.
-- Signing out of the board does not end a token. Rotating the session secret ends every token, and it signs everyone out of the board too.
+- Signing out of the board does not end a token. A person ends their own tokens in the dialog. Rotating the session secret ends every token, and it signs everyone out of the board too.
 
-### Ending one agent token
+### Ending agent tokens
 
-Radar cannot end one token. The repository owner accepted that on 2 December 2026. This section is the record to come back to.
+A person can end every agent token that they created. Radar cannot end only one of them.
 
-Three things end a token today.
+Four things end a token.
 
+- Its person clicks **End my agent tokens** in the "Connect an agent" dialog and confirms. Every token that the person created up to that moment gets `401` from `/mcp`. Other people's tokens stay. A token that the person creates afterwards works.
 - The token expires, 30 days after a person created it.
 - The person leaves the organization. `/mcp` refuses the token within the hour.
 - An operator changes the session secret. Every token ends, and everyone is signed out of the board. The runbook section [End every agent token](./runbook.md#end-every-agent-token) has the steps.
 
-The decision rests on three facts. A token only reads the board. The board sits behind an internal ingress. Ending one token needs state on the server for each person or each token, and [What the server stores](#what-the-server-stores) keeps that file small on purpose.
+The first one works like this.
 
-Revisit the decision when one of these becomes true.
+- A token carries the time it was created, sealed with its login and expiry.
+- `POST /api/agent-token/end-all` stores the current time for the signed-in person in the state file. Only a session can call it. An agent token cannot.
+- The `/mcp` gate refuses a token that was created at or before the stored time. A token created in the same millisecond as the end counts as ended.
+- The store writes the time to the file at once, without its usual one-second delay. A crash right after the click cannot bring the tokens back.
+- Radar forgets a stored time once it is older than 30 days, the next time anyone ends tokens. Every token that the time covered has expired by then. To keep that true, the gate also refuses a token whose life is longer than `AGENT_TOKEN_DAYS`. A later release that shortens the lifetime therefore takes effect at once.
 
-- A token leaks, and signing everyone out to end it costs too much.
-- The board becomes reachable from outside the internal network.
+The cost is state. The state file holds one time for each person who ended tokens. If the file is lost, the times go with it, and a token that a person ended works again until it expires. After losing the file, change the session secret. Demo mode keeps the times in memory, so a restart loses them, and a restart also makes a new session secret.
+
+Radar still cannot end one token and keep the person's others. The repository owner accepted that on 2 December 2026. Ending one token needs an id in each token and a list of ended ids, and choosing one needs a record of every token created. Revisit the decision when one of these becomes true.
+
+- People run several agents each, and ending all of them to stop one costs too much.
 - A token can do more than read.
-
-Two ways to add it:
-
-| | A not-before time for each person | A list of ended tokens |
-|---|---|---|
-| What a person does | Clicks "End my agent tokens". Every token that the person created before that moment stops working. | Picks one token from a list and ends it. |
-| What the server stores | One time for each person who clicked, in the state file. | An id for each ended token, until that token would have expired. Listing tokens also needs a record of every token created. |
-| Change to the token | None. A token's creation time is its expiry minus `AGENT_TOKEN_DAYS`, so the gate can compare it with the stored time. | An id in the sealed payload, so tokens created before the change need a second format. |
-| Change to the gate | One lookup by login in `/mcp`, beside the membership check. | One lookup by id. |
-
-The not-before time is the smaller change. It needs one `POST` route under `/api`, one map in `packages/server/src/store.ts`, one comparison in the `/mcp` gate, and a button in the "Connect an agent" dialog. "The server stores nothing about tokens" would then read "one time for each person, and no token".
 
 ### The sets
 
@@ -316,7 +314,7 @@ Radar uses the HTTP route. Both shapes need the agent's machine to reach the boa
 | What Radar must build | Seal and open, and an hourly membership check. | A call to GitHub to learn who owns each token. Radar would hold a credential that can write on every request. | An OAuth authorization server in front of GitHub sign-in, with metadata, client registration, and token endpoints. |
 | What a person does | Copies a token from the board every 30 days. | Makes a GitHub token and pastes it. | Signs in through the browser when the client asks. |
 
-Radar makes its own token. It names one person, it cannot write to GitHub, and it needs no storage. The cost is no way to end one token, and a copy step every 30 days. `/.well-known` answers `404`, so a client that probes for OAuth metadata after a `401` learns that Radar has none.
+Radar makes its own token. It names one person, it cannot write to GitHub, and the server stores no token. The cost is that a person ends all of their tokens or none, and a copy step every 30 days. `/.well-known` answers `404`, so a client that probes for OAuth metadata after a `401` learns that Radar has none.
 
 ## Answers to the open questions
 
@@ -347,7 +345,7 @@ Two reviewers tried to break the first build and had to prove each finding with 
 
 Each entry is a choice that works today and has a known cost. The linked section says what would change the answer.
 
-- One agent token cannot be ended alone. See [Ending one agent token](#ending-one-agent-token).
+- One agent token cannot be ended alone. A person ends all of theirs at once. See [Ending agent tokens](#ending-agent-tokens).
 - An agent token lasts 30 days, a constant and not a setting. See [The agent token](#the-agent-token).
 - Notifications need an open tab, because Web Push is deferred. See [Notifications](#notifications).
 
