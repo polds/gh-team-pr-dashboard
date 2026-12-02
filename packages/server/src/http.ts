@@ -75,6 +75,12 @@ const WEBHOOK_MAX_BYTES = 25 * 1024 * 1024;
 /** A batch of 100 tool calls, the most the MCP SDK accepts, is about 20 KB. The SDK's own cap is 4 MiB, and it holds each body twice. */
 const MCP_MAX_BYTES = 64 * 1024;
 
+/** The largest body under `/api` is a presence heartbeat, well under 1 KB. */
+const API_MAX_BYTES = 16 * 1024;
+
+/** Refuses a larger body with 413 before the handler reads it, so a client cannot make the server hold it. */
+const capBody = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "payload_too_large" }, 413) });
+
 /** `/.well-known` is here so an MCP client that probes for OAuth metadata after a 401 gets a 404, not the board's HTML. */
 const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp", "/.well-known"];
 
@@ -123,6 +129,8 @@ export function createApp(deps: AppDeps): App {
 	}
 
 	app.get("/healthz", (c) => c.json({ ok: true, lastSweepAt: deps.lastSweepAt() }));
+
+	app.use("/api/*", capBody(API_MAX_BYTES));
 
 	app.use("/api/*", async (c, next) => {
 		if (c.req.method === "POST" && c.req.header("x-radar") !== "1") return c.json({ error: "missing_x_radar_header" }, 403);
@@ -230,7 +238,7 @@ export function createApp(deps: AppDeps): App {
 				})
 			: null;
 
-	app.use("/mcp", bodyLimit({ maxSize: MCP_MAX_BYTES, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
+	app.use("/mcp", capBody(MCP_MAX_BYTES));
 
 	app.all("/mcp", async (c) => {
 		const bearer = /^Bearer +(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
@@ -297,7 +305,7 @@ export function createApp(deps: AppDeps): App {
 			}
 		});
 
-		app.use("/webhooks/github", bodyLimit({ maxSize: WEBHOOK_MAX_BYTES, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
+		app.use("/webhooks/github", capBody(WEBHOOK_MAX_BYTES));
 
 		app.post("/webhooks/github", async (c) => {
 			const raw = new Uint8Array(await c.req.arrayBuffer());

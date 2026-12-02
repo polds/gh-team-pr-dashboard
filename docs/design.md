@@ -294,6 +294,8 @@ Two reviewers tried to break the endpoint and had to prove each finding with a r
 - One person could hold every subscription stream that the SDK allows, 1,024 for the whole server, and a stream outlived its token. Radar now opens none.
 - A drag that began inside the "Connect an agent" dialog and ended outside closed it and dropped the token. The dialog now closes only on a press that begins outside it.
 
+The review also found two problems that the endpoint did not cause. `/api` had no cap on a request body either, and 70 half-sent 4 MB bodies under one session cookie raised the server's memory from 120 MB to 389 MB. `/api` now caps the body at 16 KiB, and the same run ends at 155 MB. The Helm chart did not restart the pod when only the session secret changed, so a new secret ended no token. The chart now stamps the pod with a checksum of that value.
+
 The reviewers also tried these and did not break them: a session cookie, a demo token, an expired token, and a token in the query string against `/mcp`. An agent token against `/api`. 1,680 concurrent answers for six viewers, with none for the wrong viewer. Malformed JSON, deep nesting, oversized batches, and unknown methods.
 
 ### Where the endpoint runs

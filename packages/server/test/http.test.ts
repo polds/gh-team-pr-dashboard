@@ -191,6 +191,23 @@ describe("HTTP app", () => {
 			expect(tampered.status).toBe(401);
 		});
 
+		it("refuses a body under /api that is larger than any request needs, before it reads the body", async () => {
+			h = harness();
+			const heartbeat = '{"viewing":null,"active":true}';
+			const post = (bytes: number, declared: boolean) =>
+				h.app.request("/api/presence", {
+					method: "POST",
+					headers: { Cookie: h.cookie("ana"), "X-Radar": "1", "Content-Type": "application/json", ...(declared ? { "Content-Length": String(bytes) } : {}) },
+					body: declared ? heartbeat.padEnd(bytes) : new Blob([heartbeat.padEnd(bytes)]).stream(),
+					duplex: "half",
+				} as RequestInit);
+			const declared = await post(16 * 1024 + 1, true);
+			expect(declared.status).toBe(413);
+			expect(await declared.json()).toMatchObject({ error: "payload_too_large" });
+			expect((await post(16 * 1024 + 1, false)).status).toBe(413);
+			expect((await post(16 * 1024, true)).status).toBe(204);
+		});
+
 		it("refuses a POST under /api without X-Radar: 1", async () => {
 			h = harness();
 			const response = await h.app.request("/api/presence", {
