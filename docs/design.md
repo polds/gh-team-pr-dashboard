@@ -128,6 +128,8 @@ Merge blockers for rows 6 and 7:
 | `blocked_other` | `mergeStateStatus` is `BLOCKED` and neither a blocker above nor a running required check explains it | Author |
 | `ci_pending` | A required check is still running, and no other blocker exists | CI |
 
+A check that ran more than once on the head commit counts once, by its newest run, as on GitHub's pull request page. A check run is the same check when its name, its workflow, and the event that started the workflow match, so a run that a re-run or a concurrency group replaced never counts as failed.
+
 ### Who needs to act
 
 Each derived state carries a list of actors. An actor is a login, a role, and the route by which the pull request reached that person.

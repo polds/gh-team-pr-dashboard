@@ -93,7 +93,9 @@ const checkContextSchema = z.discriminatedUnion("__typename", [
 		name: z.string(),
 		status: z.string(),
 		conclusion: z.string().nullable(),
+		startedAt: isoTimeSchema.nullable(),
 		completedAt: isoTimeSchema.nullable(),
+		checkSuite: z.object({ workflowRun: z.object({ event: z.string(), workflow: z.object({ name: z.string() }) }).nullable() }).nullable(),
 		isRequired: z.boolean(),
 	}),
 	z.object({
@@ -227,7 +229,7 @@ export function toSnapshot(pr: PullRequestNode): PrSnapshot {
 		decisiveReviews: toReviews(pages.latestOpinionatedReviews.nodes, DECISIVE_STATES),
 		latestReviews: toReviews(pages.latestReviews.nodes, [...DECISIVE_STATES, "COMMENTED"]),
 		threads: pages.reviewThreads.nodes.flatMap(toThread),
-		checks: pages.checkContexts.nodes.map(toCheck),
+		checks: currentContexts(pages.checkContexts.nodes).map(toCheck),
 		mergeable: pr.mergeable,
 		mergeStateStatus: pr.mergeStateStatus,
 		inMergeQueue: pr.isInMergeQueue,
@@ -303,6 +305,34 @@ function toThread({ isResolved, isOutdated, first, last }: ThreadNode): ReviewTh
 			lastCommentAt: newest.createdAt,
 		},
 	];
+}
+
+/**
+ * The rollup lists every run on the commit, including runs a newer run of the same check replaced, such as one a
+ * concurrency group cancelled or a re-run superseded. GitHub counts only the newest, so this keeps the newest per key.
+ * A check run's key matches the one the `gh` CLI uses, so a `build` job in two workflows stays two checks.
+ */
+function currentContexts(contexts: CheckContext[]): CheckContext[] {
+	const newest = new Map<string, CheckContext>();
+	for (const context of contexts) {
+		const key = contextKey(context);
+		const seen = newest.get(key);
+		if (seen === undefined || startTime(context) >= startTime(seen)) newest.set(key, context);
+	}
+	const kept = new Set(newest.values());
+	return contexts.filter((context) => kept.has(context));
+}
+
+function contextKey(context: CheckContext): string {
+	if (context.__typename === "StatusContext") return JSON.stringify(["status", context.context]);
+	const run = context.checkSuite?.workflowRun;
+	return JSON.stringify(["run", context.name, run?.workflow.name ?? "", run?.event ?? ""]);
+}
+
+/** A check run that has not started is newer than any that has. */
+function startTime(context: CheckContext): number {
+	if (context.__typename === "StatusContext") return Date.parse(context.createdAt);
+	return context.startedAt === null ? Number.POSITIVE_INFINITY : Date.parse(context.startedAt);
 }
 
 const PASSING_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);

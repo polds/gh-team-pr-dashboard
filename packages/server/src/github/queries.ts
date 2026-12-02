@@ -11,7 +11,7 @@ const THREAD = `{ isResolved isOutdated first: comments(first: 1) ${COMMENT} las
 
 /** `number` is the pull request number as GraphQL text: a literal or a variable. */
 function checkContext(number: string): string {
-	return `{ __typename ... on CheckRun { name status conclusion completedAt isRequired(pullRequestNumber: ${number}) } ... on StatusContext { context state createdAt isRequired(pullRequestNumber: ${number}) } }`;
+	return `{ __typename ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { event workflow { name } } } isRequired(pullRequestNumber: ${number}) } ... on StatusContext { context state createdAt isRequired(pullRequestNumber: ${number}) } }`;
 }
 
 function paged(field: string, args: string, node: string): string {
