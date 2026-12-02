@@ -19,10 +19,10 @@ function check(name, pass, detail = "") {
 }
 
 let serverLog = "";
-function startServer() {
+function startServer(env = {}) {
 	const child = spawn("node", ["packages/server/src/main.ts"], {
 		cwd: root,
-		env: { ...process.env, RADAR_DEMO: "1", RADAR_DEMO_INTERVAL_SECONDS: "0", PORT: String(port), RADAR_DATA_DIR: dataDir },
+		env: { ...process.env, RADAR_DEMO: "1", RADAR_DEMO_INTERVAL_SECONDS: "0", PORT: String(port), RADAR_DATA_DIR: dataDir, ...env },
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	child.stdout.on("data", (chunk) => (serverLog += chunk));
@@ -31,10 +31,15 @@ function startServer() {
 }
 let server = startServer();
 
-async function waitForServer() {
+const radarOnlyPort = port + 100;
+const radarOnlyBase = `http://localhost:${radarOnlyPort}`;
+const radarOnlyDir = mkdtempSync(join(tmpdir(), "radar-verify-"));
+let radarOnly = null;
+
+async function waitForServer(origin = base) {
 	for (let i = 0; i < 50; i++) {
 		try {
-			const response = await fetch(`${base}/healthz`);
+			const response = await fetch(`${origin}/healthz`);
 			if (response.ok) return;
 		} catch {}
 		await new Promise((r) => setTimeout(r, 200));
@@ -57,20 +62,20 @@ const NOTIFICATION_STUB = `
 	};
 `;
 
-async function openAs(browser, login, { stubNotifications = false } = {}) {
+async function openAs(browser, login, { stubNotifications = false, origin = base } = {}) {
 	const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 	if (stubNotifications) await context.addInitScript(NOTIFICATION_STUB);
-	return openTab(context, `/auth/demo?login=${login}`);
+	return openTab(context, `/auth/demo?login=${login}`, origin);
 }
 
 /** Another tab in the same browser, sharing its session and `localStorage`. */
-async function openTab(context, path = "/") {
+async function openTab(context, path = "/", origin = base) {
 	const page = await context.newPage();
 	const presenceCalls = [];
 	page.on("request", (request) => {
 		if (request.url().endsWith("/api/presence")) presenceCalls.push(request.postData());
 	});
-	await page.goto(`${base}${path}`);
+	await page.goto(`${origin}${path}`);
 	await page.waitForSelector('[data-testid="mine"]');
 	return { page, context, presenceCalls };
 }
@@ -235,6 +240,32 @@ try {
 	const present = (await (await linus.context.request.get(`${base}/api/board`)).json()).presence.map((entry) => entry.person.login);
 	check("turning presence off in one tab stops the other tab's heartbeats", heartbeats.length === 0 && otherSwitch === "false" && !present.includes("margaret"), `heartbeats ${JSON.stringify(heartbeats)}, switch ${otherSwitch}, present ${JSON.stringify(present)}`);
 
+	// Without the GitHub write permission, "ready" is stored on Radar only, and the card must say so for as long as it holds.
+	radarOnly = startServer({ PORT: String(radarOnlyPort), RADAR_DATA_DIR: radarOnlyDir, RADAR_REREQUEST_ENABLED: "false" });
+	await waitForServer(radarOnlyBase);
+	const author = await openAs(browser, "linus", { origin: radarOnlyBase });
+	const reviewer = await openAs(browser, "ken", { origin: radarOnlyBase });
+	const authorCard = card("mine-waiting", likely);
+	const markedState = async () => ({
+		ready: (await author.page.$(`${authorCard} [data-testid="signal-ready"]`)) !== null,
+		marked: (await author.page.$(`${authorCard} [data-testid="signal-marked"]`)) !== null,
+		notReady: (await author.page.$(`${authorCard} [data-testid="signal-not-ready"]`)) !== null,
+	});
+	await author.page.click(`${authorCard} [data-testid="signal-ready"]`);
+	await appears(author.page, `${authorCard} [data-testid="signal-marked"]`);
+	const afterClick = await markedState();
+	check("after \"ready for another look\" without GitHub writes, the author's card says it is marked ready and offers only \"not ready yet\"", !afterClick.ready && afterClick.marked && afterClick.notReady, JSON.stringify(afterClick));
+	await author.page.reload();
+	await author.page.waitForSelector(authorCard);
+	const afterReload = await markedState();
+	check("the marked-ready card looks the same after a reload", !afterReload.ready && afterReload.marked && afterReload.notReady, JSON.stringify(afterReload));
+	const reviewerSees = await reviewer.page.waitForFunction((pr) => /The author says it is ready/.test(document.querySelector(`[data-pr="${pr}"]`)?.textContent ?? ""), likely, { timeout: 5000 }).then(() => true, () => false);
+	check("another viewer sees that the author says it is ready", reviewerSees);
+	const markedSpills = await cardSpills(author.page);
+	check("the marked-ready card fits inside its border at every window width from 360 to 1920 px", markedSpills.length === 0, markedSpills.slice(0, 3).join("; "));
+	await author.page.click(`${authorCard} [data-testid="signal-not-ready"]`);
+	check("\"not ready yet\" takes the mark back and returns the card to the author", (await appears(reviewer.page, card("lane-changes_requested", likely))) !== null);
+
 	if (shots) {
 		await ken.page.screenshot({ path: join(shots, "board-ken-after.png"), fullPage: true });
 		const dark = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
@@ -263,7 +294,9 @@ try {
 } finally {
 	if (browser) await browser.close();
 	server.kill("SIGTERM");
+	radarOnly?.kill("SIGTERM");
 	rmSync(dataDir, { recursive: true, force: true });
+	rmSync(radarOnlyDir, { recursive: true, force: true });
 }
 
 const failed = results.filter((r) => !r.pass).length;
