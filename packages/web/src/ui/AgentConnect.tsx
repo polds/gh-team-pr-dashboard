@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { AgentTokenResponse } from "@radar/core";
 import { claudeCodeCommand, mcpServersJson } from "../agentSnippets.ts";
-import { createAgentToken } from "../api.ts";
+import { createAgentToken, endAgentTokens } from "../api.ts";
 import { CheckIcon, CopyIcon, CrossIcon, PlugIcon } from "./icons.tsx";
 
 type Step = { kind: "idle" } | { kind: "creating" } | { kind: "failed"; message: string } | { kind: "created"; agent: AgentTokenResponse };
+
+type Ending = { kind: "idle" } | { kind: "confirming" } | { kind: "ending" } | { kind: "ended" } | { kind: "failed"; message: string };
 
 const COPIED_MS = 2000;
 
@@ -122,8 +124,70 @@ function AgentDialog({ onClose, onSignedOut }: { onClose(): void; onSignedOut():
 						)}
 					</div>
 				)}
+				{step.kind !== "created" && <EndTokens onSignedOut={onSignedOut} />}
 			</div>
 		</dialog>
+	);
+}
+
+function EndTokens({ onSignedOut }: { onSignedOut(): void }) {
+	const [ending, setEnding] = useState<Ending>({ kind: "idle" });
+
+	const end = async () => {
+		setEnding({ kind: "ending" });
+		const result = await endAgentTokens();
+		switch (result.kind) {
+			case "ok":
+				setEnding({ kind: "ended" });
+				return;
+			case "signed_out":
+				onSignedOut();
+				return;
+			case "failed":
+				setEnding({ kind: "failed", message: result.message });
+				return;
+			default: {
+				const unhandled: never = result;
+				return unhandled;
+			}
+		}
+	};
+
+	return (
+		<div className="agent-section agent-end">
+			<h3>Stop your agents</h3>
+			{ending.kind === "ended" ? (
+				<p role="status" data-testid="agent-tokens-ended">
+					Every token you created before now has stopped working. Create a token to connect an agent again.
+				</p>
+			) : ending.kind === "confirming" || ending.kind === "ending" ? (
+				<>
+					<p>Every agent you connected stops working until you give it a new token. Other people's agents keep working.</p>
+					<div className="agent-end-actions">
+						<button type="button" className="button button-primary" data-testid="agent-tokens-end-confirm" disabled={ending.kind === "ending"} onClick={end}>
+							{ending.kind === "ending" ? "Ending tokens…" : "End my tokens"}
+						</button>
+						<button type="button" className="button button-quiet" disabled={ending.kind === "ending"} onClick={() => setEnding({ kind: "idle" })}>
+							Cancel
+						</button>
+					</div>
+				</>
+			) : (
+				<>
+					<p className="hint">Lost a token, or done with an agent? End every token you created. Radar cannot end only one.</p>
+					<div className="agent-end-actions">
+						<button type="button" className="button" data-testid="agent-tokens-end" onClick={() => setEnding({ kind: "confirming" })}>
+							End my agent tokens
+						</button>
+					</div>
+					{ending.kind === "failed" && (
+						<p className="notice" role="alert">
+							No token was ended. {ending.message}
+						</p>
+					)}
+				</>
+			)}
+		</div>
 	);
 }
 

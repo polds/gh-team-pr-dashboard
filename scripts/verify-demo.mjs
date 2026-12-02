@@ -229,6 +229,31 @@ try {
 	const asAnother = await agent.callTool({ name: PULL_REQUESTS_TOOL, arguments: { set: "my_turn", login: "barbara" } }).then((result) => (result.isError === true ? "refused" : "answered"), () => "refused");
 	check("the tool refuses an argument it does not have, such as another person's login", asAnother === "refused", asAnother);
 
+	const pingAs = async (token) => (await fetch(`${base}/mcp`, { ...MCP_PING, headers: { ...MCP_PING.headers, Authorization: `Bearer ${token}` } })).status;
+	const mintFor = async (viewer) => (await (await viewer.context.request.post(`${base}/api/agent-token`, { headers: { "X-Radar": "1" }, data: {} })).json()).token;
+	const linusToken = await mintFor(linus);
+	const linusBefore = await pingAs(linusToken);
+	await linus.page.click('[data-testid="agent-connect-button"]');
+	await linus.page.click('[data-testid="agent-tokens-end"]');
+	const stillOpensBeforeConfirm = await pingAs(linusToken);
+	await linus.page.click('[data-testid="agent-tokens-end-confirm"]');
+	const endedNotice = await appears(linus.page, '[data-testid="agent-tokens-ended"]');
+	const linusAfter = await pingAs(linusToken);
+	check(
+		"a person ends their agent tokens in the dialog, after one confirmation, and the old token stops opening /mcp",
+		linusBefore === 200 && stillOpensBeforeConfirm === 200 && endedNotice !== null && linusAfter === 401,
+		`before ${linusBefore}, before the confirmation ${stillOpensBeforeConfirm}, after ${linusAfter}`,
+	);
+	const kenStill = await pingAs(agentToken);
+	check("ending one person's tokens leaves another person's token working", kenStill === 200, String(kenStill));
+	await linus.page.click('[data-testid="agent-token-create"]');
+	const linusNew = ((await linus.page.textContent('[data-testid="agent-token-value"]')) ?? "").trim();
+	const linusNewStatus = await pingAs(linusNew);
+	check("a token created after the end opens /mcp again", linusNewStatus === 200 && linusNew !== linusToken, String(linusNewStatus));
+	if (shots) await linus.page.screenshot({ path: join(shots, "agent-linus-ended.png") });
+	await linus.page.keyboard.press("Escape");
+	await linus.page.waitForSelector('[data-testid="agent-dialog"]', { state: "detached" });
+
 	const spills = await cardSpills(ken.page);
 	check("no card content sticks out of its card at any window width from 360 to 1920 px", spills.length === 0, spills.slice(0, 3).join("; "));
 

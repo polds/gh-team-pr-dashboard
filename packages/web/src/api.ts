@@ -84,6 +84,20 @@ export async function createAgentToken(): Promise<AgentTokenResult> {
 	return agent === null ? { kind: "failed", message: "The server sent a token this page cannot read." } : { kind: "ok", agent };
 }
 
+export type EndTokensResult = { kind: "ok" } | { kind: "signed_out" } | { kind: "failed"; message: string };
+
+/** Ends every agent token that the signed-in person created so far. */
+export async function endAgentTokens(): Promise<EndTokensResult> {
+	let response: Response;
+	try {
+		response = await postJson("/api/agent-token/end-all", {});
+	} catch {
+		return { kind: "failed", message: "Radar's server did not answer. Check your connection." };
+	}
+	if (response.status === 401) return { kind: "signed_out" };
+	return response.ok ? { kind: "ok" } : { kind: "failed", message: `The server answered ${response.status}.` };
+}
+
 export function parseAgentToken(value: unknown): AgentTokenResponse | null {
 	if (!isObject(value)) return null;
 	const { token, expiresAt, mcpUrl } = value;

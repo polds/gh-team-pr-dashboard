@@ -1397,6 +1397,14 @@ select {
 	justify-items: start;
 	gap: 10px;
 }
+.agent-end {
+	margin-top: 14px;
+}
+.agent-end-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
 .secret-row {
 	display: flex;
 	align-items: flex-start;
