@@ -1,5 +1,6 @@
 import { asLogin, asPrId, isIsoTime } from "@radar/core";
 import type {
+	AgentTokenResponse,
 	AuthorSignalRequest,
 	AuthorSignalResponse,
 	BoardResponse,
@@ -66,6 +67,43 @@ export async function sendSignal(id: PrId, kind: AuthorSignalRequest["kind"]): P
 	}
 	if (response.status === 401) return { ok: false, error: "signed_out" };
 	return parseSignalResponse(await readJson(response)) ?? { ok: false, error: "unreachable" };
+}
+
+export type AgentTokenResult = { kind: "ok"; agent: AgentTokenResponse } | { kind: "signed_out" } | { kind: "failed"; message: string };
+
+export async function createAgentToken(): Promise<AgentTokenResult> {
+	let response: Response;
+	try {
+		response = await postJson("/api/agent-token", {});
+	} catch {
+		return { kind: "failed", message: "Radar's server did not answer. Check your connection." };
+	}
+	if (response.status === 401) return { kind: "signed_out" };
+	if (!response.ok) return { kind: "failed", message: `The server answered ${response.status}.` };
+	const agent = parseAgentToken(await readJson(response));
+	return agent === null ? { kind: "failed", message: "The server sent a token this page cannot read." } : { kind: "ok", agent };
+}
+
+export type EndTokensResult = { kind: "ok" } | { kind: "signed_out" } | { kind: "failed"; message: string };
+
+/** Ends every agent token that the signed-in person created so far. */
+export async function endAgentTokens(): Promise<EndTokensResult> {
+	let response: Response;
+	try {
+		response = await postJson("/api/agent-token/end-all", {});
+	} catch {
+		return { kind: "failed", message: "Radar's server did not answer. Check your connection." };
+	}
+	if (response.status === 401) return { kind: "signed_out" };
+	if (response.status === 503) return { kind: "failed", message: "Radar could not save the end, so a restart of its server would undo it. Try again." };
+	return response.ok ? { kind: "ok" } : { kind: "failed", message: `The server answered ${response.status}.` };
+}
+
+export function parseAgentToken(value: unknown): AgentTokenResponse | null {
+	if (!isObject(value)) return null;
+	const { token, expiresAt, mcpUrl } = value;
+	if (typeof token !== "string" || token === "" || typeof mcpUrl !== "string" || typeof expiresAt !== "string" || !isIsoTime(expiresAt)) return null;
+	return { token, expiresAt, mcpUrl };
 }
 
 export function sendPresence(request: PresenceRequest, options: { keepalive?: boolean } = {}): void {

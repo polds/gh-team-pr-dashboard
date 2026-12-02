@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseBoard, parseEvent, parseSignalResponse } from "../src/api.ts";
+import { parseAgentToken, parseBoard, parseEvent, parseSignalResponse } from "../src/api.ts";
 import { board, card, person } from "./fixtures.ts";
 
 describe("parseEvent", () => {
@@ -44,6 +44,21 @@ describe("parseBoard", () => {
 		expect(parseBoard({ ...board([]), viewer: null })).toBeNull();
 		expect(parseBoard({ ...board([]), serverTime: "yesterday" })).toBeNull();
 		expect(parseBoard("<html>")).toBeNull();
+	});
+});
+
+describe("parseAgentToken", () => {
+	const minted = { token: "radar_agent_abc", expiresAt: "2026-12-31T10:00:00.000Z", mcpUrl: "https://radar.example/mcp" };
+
+	test("reads the server's response", () => {
+		expect(parseAgentToken(minted)).toEqual(minted);
+	});
+
+	test("refuses a response without a token, a time, or a URL", () => {
+		expect(parseAgentToken({ ...minted, token: "" })).toBeNull();
+		expect(parseAgentToken({ ...minted, expiresAt: "soon" })).toBeNull();
+		expect(parseAgentToken({ token: minted.token, expiresAt: minted.expiresAt })).toBeNull();
+		expect(parseAgentToken(null)).toBeNull();
 	});
 });
 

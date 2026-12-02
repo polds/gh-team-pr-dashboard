@@ -83,6 +83,26 @@ check "gke: the Service points at the BackendConfig with the one hour timeout" b
 check "gke: the managed certificate covers the webhook host" bash -c "grep -A14 'kind: ManagedCertificate' '$gke' | grep -q 'radar-hooks.example.com'"
 check "gke: the image tag and the pull secret are applied" bash -c "grep -q 'gh-team-pr-dashboard:1.2.3' '$gke' && grep -A1 'imagePullSecrets:' '$gke' | grep -q 'name: ghcr'"
 
+# Prints the pod template's annotations for the secret case with the given session secret, or with the chart's own when empty.
+pod_stamp() {
+	render -f "$chart/ci/secret-values.yaml" ${1:+--set "sessionSecret=$1"} | grep -E '^ +checksum/'
+}
+first_secret=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+second_secret=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+stamps_differ() { [ "$(pod_stamp "$1")" != "$(pod_stamp "$2")" ]; }
+# An empty stamp means the render failed, which must not count as two equal stamps.
+stamps_match() {
+	local first second
+	first="$(pod_stamp "$1")"
+	second="$(pod_stamp "$2")"
+	[ -n "$first" ] && [ "$first" = "$second" ]
+}
+deployment_lacks() { ! render -f "$chart/ci/secret-values.yaml" --set "sessionSecret=$1" | sed -n '/^kind: Deployment/,/^---/p' | grep -qF -- "$1"; }
+check "a new session secret changes the pod template, so the pod restarts with it" stamps_differ "$first_secret" "$second_secret"
+check "the same session secret renders the same pod template, so an upgrade does not restart the pod" stamps_match "$first_secret" "$first_secret"
+check "a session secret that the chart generates does not restart the pod on each upgrade" stamps_match "" ""
+check "the Deployment never carries the session secret itself" deployment_lacks "$first_secret"
+
 check "no values: fails and names every missing value" fails_with "needs these values: org, host, github.appId, github.clientId, github.clientSecret, github.privateKey, github.webhookSecret"
 check "an existing Secret: needs only org and host" fails_with "needs these values: org." --set host=radar.example.com --set existingSecret=radar-github
 check "a misspelled value is refused by the schema" fails_with "hots" --set demo=true --set hots=radar.example.com

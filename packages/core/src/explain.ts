@@ -1,5 +1,27 @@
-import type { Blocker, Reason } from "@radar/core";
-import { formatAgo, listOf, plural } from "./format.ts";
+import type { Blocker, Reason } from "./model.ts";
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+export function plural(count: number, noun: string): string {
+	return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/** "ken", "ken and ana", "ken, ana, and li". */
+export function listOf(items: readonly string[]): string {
+	if (items.length <= 2) return items.join(" and ");
+	return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+/** "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+export function formatAgo(at: string, now: Date): string {
+	const span = now.getTime() - Date.parse(at);
+	if (Number.isNaN(span) || span < MINUTE_MS) return "just now";
+	if (span < HOUR_MS) return `${plural(Math.floor(span / MINUTE_MS), "minute")} ago`;
+	if (span < DAY_MS) return `${plural(Math.floor(span / HOUR_MS), "hour")} ago`;
+	return `${plural(Math.floor(span / DAY_MS), "day")} ago`;
+}
 
 export function explain(reason: Reason, now: Date): string {
 	switch (reason.kind) {
@@ -45,7 +67,7 @@ export function explain(reason: Reason, now: Date): string {
 			return "Auto-merge is on, so it merges once it can";
 		default: {
 			const _exhaustive: never = reason;
-			return "Radar has another reason this page does not know how to describe yet";
+			return "Radar has another reason that it cannot describe yet";
 		}
 	}
 }
@@ -71,7 +93,7 @@ export function explainBlocker(blocker: Blocker, checks: readonly string[]): str
 			return "Blocked: a review was dismissed and needs another look";
 		default: {
 			const _exhaustive: never = blocker;
-			return "Blocked: a merge rule this page cannot describe yet";
+			return "Blocked: a merge rule that Radar cannot describe yet";
 		}
 	}
 }

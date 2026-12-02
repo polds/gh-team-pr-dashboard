@@ -5,11 +5,13 @@
 	"type": "module",
 	"dependencies": {
 		"@hono/node-server": "^2.1.11",
+		"@modelcontextprotocol/server": "^2.4.0",
 		"@radar/core": "*",
 		"hono": "^4.13.20",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
+		"@modelcontextprotocol/client": "^2.4.0",
 		"graphql": "^17.1.0"
 	}
 }

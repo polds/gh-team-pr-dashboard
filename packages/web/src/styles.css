@@ -1348,6 +1348,98 @@ select {
 }
 
 
+.agent-dialog {
+	width: min(560px, calc(100vw - 32px));
+	max-height: calc(100dvh - 32px);
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: var(--shadow-2);
+	font-size: 13px;
+}
+.agent-dialog::backdrop {
+	background: var(--backdrop);
+}
+.agent-dialog-inner {
+	display: grid;
+	gap: 14px;
+	padding: 14px 18px 18px;
+}
+.agent-dialog-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.agent-dialog h2 {
+	font-size: 16px;
+}
+.agent-dialog h3 {
+	font-size: 13px;
+}
+.agent-dialog .hint {
+	color: var(--text-3);
+	font-size: 12.5px;
+}
+.agent-about,
+.agent-section,
+.agent-create {
+	display: grid;
+	gap: 6px;
+}
+.agent-section {
+	padding-top: 12px;
+	border-top: 1px solid var(--border);
+}
+.agent-create {
+	justify-items: start;
+	gap: 10px;
+}
+.agent-end {
+	margin-top: 14px;
+}
+.agent-end-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.secret-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+.secret {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface-2);
+	font: 12px/1.45 var(--mono);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+.agent-dialog .hint code {
+	font: 12px var(--mono);
+}
+.copy {
+	display: grid;
+	flex: none;
+	justify-items: end;
+	gap: 4px;
+}
+.copy-failed {
+	max-width: 150px;
+	color: var(--text-2);
+	font-size: 12px;
+	text-align: right;
+}
+
+
 .toasts {
 	position: fixed;
 	right: 16px;
@@ -1492,6 +1584,12 @@ select {
 @media (max-width: 1000px) {
 	.mine-columns {
 		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 900px) {
+	.agent-connect-label {
+		display: none;
 	}
 }
 

@@ -1,6 +1,6 @@
-import { LANES } from "@radar/core";
+import { LANES, formatAgo } from "@radar/core";
 import type { Card, layoutBoard } from "@radar/core";
-import { formatAgo, shortRepo } from "../format.ts";
+import { shortRepo } from "../format.ts";
 import { COURT_TEXT, STATE_LABEL } from "../labels.ts";
 import { CardView } from "./CardView.tsx";
 import { CardList } from "./Mine.tsx";

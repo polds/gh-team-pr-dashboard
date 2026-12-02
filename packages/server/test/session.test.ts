@@ -30,6 +30,13 @@ describe("session cookie", () => {
 		expect(codec.open("", NOW)).toBeNull();
 	});
 
+	it("opens only the exact text it sealed, not another spelling that decodes to the same bytes", () => {
+		const sealed = codec.seal(session);
+		const middle = Math.floor(sealed.length / 2);
+		const respellings = [`${sealed.slice(0, middle)}.${sealed.slice(middle)}`, `${sealed.slice(0, middle)}!#${sealed.slice(middle)}`, `${sealed}==`, ` ${sealed}`];
+		for (const respelled of respellings) expect(codec.open(respelled, NOW)).toBeNull();
+	});
+
 	it("rejects a cookie sealed with another secret", () => {
 		expect(createSessionCodec({ mode: "github", secret: "t".repeat(64) }).open(codec.seal(session), NOW)).toBeNull();
 	});

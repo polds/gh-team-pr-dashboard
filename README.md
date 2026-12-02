@@ -27,6 +27,10 @@ RADAR_DEMO=1 npm start
 
 Open `http://localhost:8080` and pick a person. The simulated organization has twelve pull requests, one in every state, and it plays a scripted story: an author addresses feedback, a reviewer approves, CI finishes, a pull request merges. Open a second browser window as a different person to see both boards move together.
 
+## Ask from an agent
+
+An agent can ask Radar, over the Model Context Protocol, for the lists the board shows, such as the pull requests that wait on your review. The endpoint only reads, so the agent reviews, pushes, or merges with its own GitHub tools. To connect one, follow [Connect an agent](docs/runbook.md#connect-an-agent) in the runbook.
+
 ## What is in the box
 
 | Path | Contents |

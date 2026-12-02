@@ -124,7 +124,21 @@ export const ClosedIcon = (p: IconProps) => (
 	</Icon>
 );
 
-export const RadarMark = ({ size = 22 }: { size?: number }) => (
+export const PlugIcon = (p: IconProps) => (
+	<Icon {...p}>
+		<path d="M6 2v3M10 2v3M8 11v3" />
+		<path d="M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0z" />
+	</Icon>
+);
+
+export const CopyIcon = (p: IconProps) => (
+	<Icon {...p}>
+		<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+		<path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+	</Icon>
+);
+
+export const RadarMark =({ size = 22 }: { size?: number }) => (
 	<svg className="radar-mark" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
 		<circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.6" opacity="0.35" />
 		<circle cx="12" cy="12" r="6" stroke="currentColor" strokeWidth="1.6" opacity="0.6" />

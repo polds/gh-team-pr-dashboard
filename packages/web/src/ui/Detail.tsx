@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { explain, explainBlocker } from "@radar/core";
 import type { Card } from "@radar/core";
-import { explain, explainBlocker } from "../explain.ts";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
 import { CONFIDENCE_TEXT, COURT_TEXT, STATE_LABEL, reviewerStatusText, viaText } from "../labels.ts";
 import { Avatar } from "./Avatar.tsx";

@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asLogin, asSha } from "@radar/core";
-import type { AuthorSignalResponse, BoardResponse, CardConfig, PrSnapshot } from "@radar/core";
+import type { AgentTokenResponse, AuthorSignalResponse, BoardResponse, CardConfig, PrSnapshot } from "@radar/core";
+import { createAgentTokens } from "../src/agent.ts";
 import { createBoard } from "../src/board.ts";
 import { systemClock } from "../src/clock.ts";
-import type { GitHubConfig } from "../src/config.ts";
+import type { Clock } from "../src/clock.ts";
+import type { DemoConfig, GitHubConfig } from "../src/config.ts";
 import type { PrRef } from "../src/github/source.ts";
 import { SESSION_COOKIE, STATE_COOKIE, createApp } from "../src/http.ts";
 import { createHub } from "../src/hub.ts";
+import type { Mcp } from "../src/mcp.ts";
 import { createPresence } from "../src/presence.ts";
 import { createSessionCodec } from "../src/session.ts";
 import { createStore } from "../src/store.ts";
@@ -56,14 +59,51 @@ function signInGitHub(login: string, members: string[]) {
 	});
 }
 
+function demoConfig(webDist: string): DemoConfig {
+	const { github: _github, ...base } = githubConfig(webDist);
+	return { ...base, mode: "demo", demoIntervalSeconds: 0 };
+}
+
+function membersGitHub(answer: (login: string) => "member" | "not_member" | "fail") {
+	const status = { member: 204, not_member: 404, fail: 502 } as const;
+	return fakeFetch((request) => {
+		const login = /^https:\/\/api\.github\.com\/orgs\/acme\/members\/([^/]+)$/.exec(request.url)?.[1];
+		return login === undefined ? new Response("unexpected", { status: 500 }) : new Response(null, { status: status[answer(login)] });
+	});
+}
+
+function manualClock(start: Date) {
+	let now = start.getTime();
+	const clock: Clock = { ...systemClock, now: () => new Date(now) };
+	return {
+		clock,
+		advance: (ms: number) => {
+			now += ms;
+		},
+	};
+}
+
+const DEMO_STEP = { step: 0, description: "", done: false };
+
 function harness({
 	prs = [likelyReadyPr],
 	config = {},
 	fetch = signInGitHub("ana", ["ana"]).fetch,
 	refuse = false,
-}: { prs?: PrSnapshot[]; config?: Partial<GitHubConfig>; fetch?: typeof globalThis.fetch; refuse?: boolean } = {}) {
+	clock = systemClock,
+	demo = false,
+	stateFile = null,
+}: {
+	prs?: PrSnapshot[];
+	config?: Partial<GitHubConfig>;
+	fetch?: typeof globalThis.fetch;
+	refuse?: boolean;
+	clock?: Clock;
+	demo?: boolean;
+	stateFile?: string | null;
+} = {}) {
 	const webDist = mkdtempSync(join(tmpdir(), "radar-web-"));
-	const store = createStore({ file: null, clock: systemClock, log: recordingLogger().log });
+	const store = createStore({ file: stateFile, clock: systemClock, log: recordingLogger().log });
 	const board = createBoard({ org: "acme", store, cardConfig: CARD_CONFIG });
 	for (const pr of prs) board.apply(refOf(pr), pr, NOW);
 	const hub = createHub({ clock: systemClock });
@@ -76,29 +116,62 @@ function harness({
 			rerequests.push(input);
 		},
 	};
-	const sessions = createSessionCodec({ mode: "github", secret: SECRET });
+	const mode = demo ? "demo" : "github";
+	const sessions = createSessionCodec({ mode, secret: SECRET });
 	const logger = recordingLogger();
-	const app = createApp({
-		config: githubConfig(webDist, config),
-		github: { fetch, installationToken: async () => "ghs_installation" },
+	const mcpViewers: string[] = [];
+	const mcp: Mcp = {
+		async fetch(request, viewer) {
+			mcpViewers.push(viewer);
+			return Response.json({ viewer, method: request.method });
+		},
+	};
+	const common = {
 		board,
 		hub,
 		presence,
-		refresher: { mark: (ref) => marks.push(ref) },
+		refresher: { mark: (ref: PrRef) => marks.push(ref) },
 		requester,
 		sessions,
-		clock: systemClock,
+		agentTokens: createAgentTokens({ mode, secret: SECRET, store }),
+		mcp,
+		clock,
 		lastSweepAt: () => null,
 		log: logger.log,
-	});
+	};
+	const app = demo
+		? createApp({ ...common, config: demoConfig(webDist), demo: { people: [], step: () => DEMO_STEP, reset: () => DEMO_STEP } })
+		: createApp({ ...common, config: githubConfig(webDist, config), github: { fetch, installationToken: async () => "ghs_installation" } });
 	const cookie = (login: string) =>
-		`${SESSION_COOKIE}=${sessions.seal({ login: asLogin(login), avatarUrl: `https://avatars.test/${login}`, name: null, userToken: `ghu_${login}`, expiresAt: Date.now() + 3_600_000 })}`;
+		`${SESSION_COOKIE}=${sessions.seal({ login: asLogin(login), avatarUrl: `https://avatars.test/${login}`, name: null, userToken: `ghu_${login}`, expiresAt: clock.now().getTime() + 3_600_000 })}`;
 	const post = (path: string, body: unknown, login = "ana") =>
 		app.request(path, { method: "POST", headers: { Cookie: cookie(login), "X-Radar": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
 	const getBoard = async (login = "ana") => jsonOf<BoardResponse>(await app.request("/api/board", { headers: { Cookie: cookie(login) } }));
 	const signal = async (kind: string, login = "ana", id: string = likelyReadyPr.id) =>
 		jsonOf<AuthorSignalResponse>(await post(`/api/prs/${id}/signal`, { kind }, login));
-	return { app, board, hub, marks, rerequests, sessions, cookie, post, getBoard, signal, webDist, logger, cleanup: () => rmSync(webDist, { recursive: true, force: true }) };
+	const mintToken = async (login = "ana") => jsonOf<AgentTokenResponse>(await post("/api/agent-token", {}, login));
+	const callMcp = (headers: Record<string, string> = {}) =>
+		app.request("/mcp", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) });
+	const callMcpWith = (token: string) => callMcp({ Authorization: `Bearer ${token}` });
+	return {
+		app,
+		board,
+		hub,
+		marks,
+		rerequests,
+		sessions,
+		cookie,
+		post,
+		getBoard,
+		signal,
+		mintToken,
+		callMcp,
+		callMcpWith,
+		mcpViewers,
+		webDist,
+		logger,
+		cleanup: () => rmSync(webDist, { recursive: true, force: true }),
+	};
 }
 
 const sign = (body: string) => `sha256=${createHmac("sha256", WEBHOOK_SECRET).update(body).digest("hex")}`;
@@ -125,6 +198,23 @@ describe("HTTP app", () => {
 			}
 			const tampered = await h.app.request("/api/board", { headers: { Cookie: `${SESSION_COOKIE}=forged` } });
 			expect(tampered.status).toBe(401);
+		});
+
+		it("refuses a body under /api that is larger than any request needs, before it reads the body", async () => {
+			h = harness();
+			const heartbeat = '{"viewing":null,"active":true}';
+			const post = (bytes: number, declared: boolean) =>
+				h.app.request("/api/presence", {
+					method: "POST",
+					headers: { Cookie: h.cookie("ana"), "X-Radar": "1", "Content-Type": "application/json", ...(declared ? { "Content-Length": String(bytes) } : {}) },
+					body: declared ? heartbeat.padEnd(bytes) : new Blob([heartbeat.padEnd(bytes)]).stream(),
+					duplex: "half",
+				} as RequestInit);
+			const declared = await post(16 * 1024 + 1, true);
+			expect(declared.status).toBe(413);
+			expect(await declared.json()).toMatchObject({ error: "payload_too_large" });
+			expect((await post(16 * 1024 + 1, false)).status).toBe(413);
+			expect((await post(16 * 1024, true)).status).toBe(204);
 		});
 
 		it("refuses a POST under /api without X-Radar: 1", async () => {
@@ -383,6 +473,213 @@ describe("HTTP app", () => {
 		});
 	});
 
+	describe("agent tokens", () => {
+		const DAY = 86_400_000;
+		const everyoneIsAMember = () => membersGitHub(() => "member").fetch;
+
+		it("mints a 30-day token for the signed-in person, and the token opens /mcp as that person", async () => {
+			const time = manualClock(NOW);
+			h = harness({ clock: time.clock, fetch: everyoneIsAMember() });
+			const response = await h.post("/api/agent-token", {});
+			expect(response.status).toBe(200);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			const minted = await jsonOf<AgentTokenResponse>(response);
+			expect(minted.token).toMatch(/^radar_agent_[\w-]+$/);
+			expect(minted.expiresAt).toBe(new Date(NOW.getTime() + 30 * DAY).toISOString());
+			expect(minted.mcpUrl).toBe("https://radar.test/mcp");
+			const answer = await h.callMcpWith(minted.token);
+			expect(answer.status).toBe(200);
+			expect(await answer.json()).toEqual({ viewer: "ana", method: "POST" });
+			await h.callMcpWith((await h.mintToken("bob")).token);
+			expect(h.mcpViewers).toEqual(["ana", "bob"]);
+		});
+
+		it("ends the signed-in person's tokens on request, and nobody else's", async () => {
+			const time = manualClock(NOW);
+			h = harness({ clock: time.clock, fetch: everyoneIsAMember() });
+			const anas = (await h.mintToken("ana")).token;
+			const bobs = (await h.mintToken("bob")).token;
+			time.advance(1_000);
+
+			const ended = await h.post("/api/agent-token/end-all", {}, "ana");
+			expect(ended.status).toBe(204);
+
+			const refused = await h.callMcpWith(anas);
+			expect(refused.status).toBe(401);
+			expect(await refused.json()).toMatchObject({ error: "invalid_token" });
+			expect((await h.callMcpWith(bobs)).status).toBe(200);
+
+			time.advance(1_000);
+			expect((await h.callMcpWith((await h.mintToken("ana")).token)).status).toBe(200);
+		});
+
+		it("answers 503 when it could not save the end, so the person does not trust an end that a restart would undo", async () => {
+			const blocked = mkdtempSync(join(tmpdir(), "radar-state-"));
+			writeFileSync(join(blocked, "data"), "a file where the directory should be");
+			h = harness({ fetch: everyoneIsAMember(), stateFile: join(blocked, "data", "state.json") });
+			const response = await h.post("/api/agent-token/end-all", {}, "ana");
+			expect(response.status).toBe(503);
+			expect(await response.json()).toMatchObject({ error: "not_saved" });
+			rmSync(blocked, { recursive: true, force: true });
+		});
+
+		it("ends tokens only for a signed-in person, and only with X-Radar: 1", async () => {
+			h = harness({ fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken("ana");
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { "X-Radar": "1" } })).status).toBe(401);
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { Cookie: h.cookie("ana") } })).status).toBe(403);
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Radar": "1" } })).status).toBe(401);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+		});
+
+		it("mints only for a signed-in person, and only with X-Radar: 1", async () => {
+			h = harness();
+			expect((await h.app.request("/api/agent-token", { method: "POST", headers: { "X-Radar": "1" } })).status).toBe(401);
+			expect((await h.app.request("/api/agent-token", { method: "POST", headers: { Cookie: h.cookie("ana") } })).status).toBe(403);
+		});
+
+		it("refuses /mcp without a good agent token, with a Bearer challenge and a pointer to the board", async () => {
+			h = harness({ fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken();
+			const sealed = token.slice("radar_agent_".length);
+			const tampered = `radar_agent_${sealed.slice(0, 20)}${sealed[20] === "A" ? "B" : "A"}${sealed.slice(21)}`;
+			const otherSecret = createAgentTokens({ mode: "github", secret: "y".repeat(64), store: createStore({ file: null, clock: systemClock, log: recordingLogger().log }) }).mint(asLogin("ana"), new Date()).token;
+			const sessionValue = h.cookie("ana").slice(SESSION_COOKIE.length + 1);
+			const refused: Record<string, string>[] = [
+				{},
+				{ Cookie: h.cookie("ana") },
+				{ Authorization: `Bearer ${sessionValue}` },
+				{ Authorization: `Bearer radar_agent_${sessionValue}` },
+				{ Authorization: `Bearer ${sealed}` },
+				{ Authorization: `Bearer ${tampered}` },
+				{ Authorization: `Bearer ${otherSecret}` },
+				{ Authorization: `Basic ${token}` },
+				{ Authorization: token },
+			];
+			for (const headers of refused) {
+				const response = await h.callMcp(headers);
+				expect(response.status, JSON.stringify(headers)).toBe(401);
+				expect(response.headers.get("www-authenticate")).toMatch(/^Bearer /);
+				expect(await response.json()).toMatchObject({ error: "invalid_token", boardUrl: "https://radar.test", message: expect.stringContaining("new agent token on the board") });
+			}
+			expect(h.mcpViewers).toEqual([]);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+		});
+
+		it("does not open /api with an agent token", async () => {
+			h = harness();
+			const { token } = await h.mintToken();
+			const refused: Record<string, string>[] = [
+				{ Cookie: `${SESSION_COOKIE}=${token}` },
+				{ Cookie: `${SESSION_COOKIE}=${token.slice("radar_agent_".length)}` },
+				{ Authorization: `Bearer ${token}` },
+			];
+			for (const headers of refused) {
+				expect((await h.app.request("/api/board", { headers })).status).toBe(401);
+			}
+		});
+
+		it("refuses a token minted in demo mode, even under the same secret", async () => {
+			const demo = harness({ demo: true });
+			const { token } = await demo.mintToken("ana");
+			demo.cleanup();
+			h = harness({ fetch: everyoneIsAMember() });
+			expect((await h.callMcpWith(token)).status).toBe(401);
+			expect(h.mcpViewers).toEqual([]);
+		});
+
+		it("refuses a token once its 30 days are up", async () => {
+			const time = manualClock(NOW);
+			h = harness({ clock: time.clock, fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken();
+			time.advance(30 * DAY - 1);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			time.advance(1);
+			expect((await h.callMcpWith(token)).status).toBe(401);
+		});
+
+		it("lets a member of the organization in and refuses anyone else with 403, asking GitHub with the installation token", async () => {
+			const github = membersGitHub((login) => (login === "ana" ? "member" : "not_member"));
+			h = harness({ fetch: github.fetch });
+			expect((await h.callMcpWith((await h.mintToken("ana")).token)).status).toBe(200);
+			const refused = await h.callMcpWith((await h.mintToken("mallory")).token);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toMatchObject({ error: "not_a_member" });
+			expect(h.mcpViewers).toEqual(["ana"]);
+			expect(github.requests.map((request) => [request.url, request.headers.get("authorization")])).toEqual([
+				["https://api.github.com/orgs/acme/members/ana", "Bearer ghs_installation"],
+				["https://api.github.com/orgs/acme/members/mallory", "Bearer ghs_installation"],
+			]);
+		});
+
+		it("trusts a membership answer for one hour, so a person who leaves the organization loses access within the hour", async () => {
+			const time = manualClock(NOW);
+			const members = new Set(["ana"]);
+			const github = membersGitHub((login) => (members.has(login) ? "member" : "not_member"));
+			h = harness({ clock: time.clock, fetch: github.fetch });
+			const { token } = await h.mintToken();
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			expect(github.requests).toHaveLength(1);
+			members.delete("ana");
+			time.advance(3_600_000 - 1);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			expect(github.requests).toHaveLength(1);
+			time.advance(1);
+			expect((await h.callMcpWith(token)).status).toBe(403);
+			expect(github.requests).toHaveLength(2);
+		});
+
+		it("refuses a body larger than any tool call needs, before it reads the body", async () => {
+			h = harness({ fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken();
+			const post = (bytes: number, declared: boolean) =>
+				h.app.request("/mcp", {
+					method: "POST",
+					headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(declared ? { "Content-Length": String(bytes) } : {}) },
+					body: declared ? "x".repeat(bytes) : new Blob(["x".repeat(bytes)]).stream(),
+					duplex: "half",
+				} as RequestInit);
+			const declared = await post(64 * 1024 + 1, true);
+			expect(declared.status).toBe(413);
+			expect(await declared.json()).toMatchObject({ error: "payload_too_large" });
+			expect((await post(64 * 1024 + 1, false)).status).toBe(413);
+			expect(h.mcpViewers).toEqual([]);
+			expect((await post(64 * 1024, true)).status).toBe(200);
+		});
+
+		it("asks GitHub once when many requests from one person arrive before the first answer", async () => {
+			const github = membersGitHub(() => "member");
+			h = harness({ fetch: github.fetch });
+			const { token } = await h.mintToken();
+			const statuses = await Promise.all(Array.from({ length: 50 }, async () => (await h.callMcpWith(token)).status));
+			expect(statuses.every((status) => status === 200)).toBe(true);
+			expect(github.requests).toHaveLength(1);
+		});
+
+		it("answers 503 when GitHub cannot confirm membership, and asks again on the next request", async () => {
+			const answers: ("fail" | "member")[] = ["fail", "member"];
+			const github = membersGitHub(() => answers.shift() ?? "member");
+			h = harness({ fetch: github.fetch });
+			const { token } = await h.mintToken();
+			const failed = await h.callMcpWith(token);
+			expect(failed.status).toBe(503);
+			expect(await failed.json()).toMatchObject({ error: "membership_check_failed" });
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+			expect(github.requests).toHaveLength(2);
+			expect(h.mcpViewers).toEqual(["ana", "ana"]);
+		});
+
+		it("mints in demo mode, and the token opens /mcp with no membership check", async () => {
+			h = harness({ demo: true });
+			const minted = await h.mintToken("ken");
+			expect(minted.mcpUrl).toBe("https://radar.test/mcp");
+			expect((await h.callMcpWith(minted.token)).status).toBe(200);
+			expect(h.mcpViewers).toEqual(["ken"]);
+		});
+	});
+
 	describe("presence", () => {
 		beforeEach(() => {
 			vi.useFakeTimers({ now: NOW });
@@ -458,6 +755,9 @@ describe("HTTP app", () => {
 			expect((await h.app.request("/auth/nope")).status).toBe(404);
 			expect((await h.app.request("/demo/step")).status).toBe(404);
 			expect((await h.app.request("/webhooks/github")).status).toBe(404);
+			expect((await h.app.request("/mcp")).status).toBe(401);
+			expect((await h.app.request("/mcp/anything")).status).toBe(404);
+			expect((await h.app.request("/.well-known/oauth-protected-resource")).status).toBe(404);
 		});
 	});
 });

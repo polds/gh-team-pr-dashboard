@@ -8,7 +8,9 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { asPrId } from "@radar/core";
-import type { AuthorSignalResponse, BoardResponse, IsoTime, Person, PresenceRequest, ServerEvent } from "@radar/core";
+import type { AgentTokenResponse, AuthorSignalResponse, BoardResponse, IsoTime, Person, PresenceRequest, ServerEvent } from "@radar/core";
+import { createMembershipCache } from "./agent.ts";
+import type { AgentTokens } from "./agent.ts";
 import { nowIso } from "./board.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -21,6 +23,7 @@ import { hintsFromEvent, verifySignature } from "./github/webhook.ts";
 import type { Hub } from "./hub.ts";
 import { errorMessage } from "./log.ts";
 import type { Logger } from "./log.ts";
+import type { Mcp } from "./mcp.ts";
 import type { Presence } from "./presence.ts";
 import type { Refresher } from "./refresher.ts";
 import { SESSION_HOURS, sessionExpiry } from "./session.ts";
@@ -49,6 +52,8 @@ interface CommonDeps {
 	refresher: Pick<Refresher, "mark">;
 	requester: ReviewRequester;
 	sessions: SessionCodec;
+	agentTokens: AgentTokens;
+	mcp: Mcp;
 	clock: Clock;
 	lastSweepAt: () => IsoTime | null;
 	log: Logger;
@@ -67,7 +72,17 @@ const UNAUTHENTICATED = { error: "unauthenticated", loginUrl: "/auth/login" } as
 /** GitHub caps a webhook payload at 25 MB and does not deliver a larger one. */
 const WEBHOOK_MAX_BYTES = 25 * 1024 * 1024;
 
-const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz"];
+/** A batch of 100 tool calls, the most the MCP SDK accepts, is about 20 KB. The SDK's own cap is 4 MiB, and it holds each body twice. */
+const MCP_MAX_BYTES = 64 * 1024;
+
+/** The largest body under `/api` is a presence heartbeat, well under 1 KB. */
+const API_MAX_BYTES = 16 * 1024;
+
+/** Refuses a larger body with 413 before the handler reads it, so a client cannot make the server hold it. */
+const capBody = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "payload_too_large" }, 413) });
+
+/** `/.well-known` is here so an MCP client that probes for OAuth metadata after a 401 gets a 404, not the board's HTML. */
+const RESERVED_PREFIXES = ["/api", "/auth", "/webhooks", "/demo", "/healthz", "/mcp", "/.well-known"];
 
 const isReserved = (path: string) => RESERVED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
@@ -96,7 +111,7 @@ async function parseBody<T>(c: Context, schema: z.ZodType<T>): Promise<T | null>
 }
 
 export function createApp(deps: AppDeps): App {
-	const { config, board, hub, presence, refresher, requester, sessions, clock, log } = deps;
+	const { config, board, hub, presence, refresher, requester, sessions, agentTokens, mcp, clock, log } = deps;
 	const secure = config.baseUrl.startsWith("https://");
 	const app: App = new Hono();
 	const publish = (events: ServerEvent[]) => {
@@ -114,6 +129,8 @@ export function createApp(deps: AppDeps): App {
 	}
 
 	app.get("/healthz", (c) => c.json({ ok: true, lastSweepAt: deps.lastSweepAt() }));
+
+	app.use("/api/*", capBody(API_MAX_BYTES));
 
 	app.use("/api/*", async (c, next) => {
 		if (c.req.method === "POST" && c.req.header("x-radar") !== "1") return c.json({ error: "missing_x_radar_header" }, 403);
@@ -207,6 +224,48 @@ export function createApp(deps: AppDeps): App {
 		}
 	});
 
+	app.post("/api/agent-token", (c) => {
+		const { token, expiresAt } = agentTokens.mint(c.get("session").login, clock.now());
+		const response: AgentTokenResponse = { token, expiresAt: nowIso(new Date(expiresAt)), mcpUrl: `${config.baseUrl}/mcp` };
+		return c.json(response, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/agent-token/end-all", (c) => {
+		if (agentTokens.endAll(c.get("session").login, clock.now())) return c.body(null, 204);
+		return c.json({ error: "not_saved", message: "Radar ended the tokens but could not save that, so a restart would undo it. Try again." }, 503);
+	});
+
+	const membership =
+		"github" in deps
+			? createMembershipCache({
+					clock,
+					check: async (login) => isOrgMember({ token: await deps.github.installationToken(), org: config.org, login, fetch: deps.github.fetch }),
+				})
+			: null;
+
+	app.use("/mcp", capBody(MCP_MAX_BYTES));
+
+	app.all("/mcp", async (c) => {
+		const bearer = /^Bearer +(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+		const agent = bearer === undefined ? null : agentTokens.open(bearer, clock.now());
+		if (agent === null) {
+			const challenge = bearer === undefined ? 'Bearer realm="PR Review Radar"' : 'Bearer realm="PR Review Radar", error="invalid_token"';
+			const message = "Create a new agent token on the board, then send it as Authorization: Bearer <token>.";
+			return c.json({ error: "invalid_token", message, boardUrl: config.baseUrl }, 401, { "WWW-Authenticate": challenge });
+		}
+		if (membership !== null) {
+			let member: boolean;
+			try {
+				member = await membership.isMember(agent.login);
+			} catch (error) {
+				log.warn("mcp.membership_check_failed", { error: errorMessage(error) });
+				return c.json({ error: "membership_check_failed", message: "Radar could not confirm organization membership with GitHub. Try again in a minute." }, 503);
+			}
+			if (!member) return c.json({ error: "not_a_member", message: `PR Review Radar is open to members of the ${config.org} organization on GitHub.` }, 403);
+		}
+		return mcp.fetch(c.req.raw, agent.login);
+	});
+
 	app.post("/auth/logout", (c) => {
 		deleteCookie(c, SESSION_COOKIE, { path: "/", secure });
 		return c.redirect("/", 303);
@@ -251,7 +310,7 @@ export function createApp(deps: AppDeps): App {
 			}
 		});
 
-		app.use("/webhooks/github", bodyLimit({ maxSize: WEBHOOK_MAX_BYTES, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
+		app.use("/webhooks/github", capBody(WEBHOOK_MAX_BYTES));
 
 		app.post("/webhooks/github", async (c) => {
 			const raw = new Uint8Array(await c.req.arrayBuffer());
