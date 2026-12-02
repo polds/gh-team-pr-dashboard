@@ -95,6 +95,7 @@ export async function endAgentTokens(): Promise<EndTokensResult> {
 		return { kind: "failed", message: "Radar's server did not answer. Check your connection." };
 	}
 	if (response.status === 401) return { kind: "signed_out" };
+	if (response.status === 503) return { kind: "failed", message: "Radar could not save the end, so a restart of its server would undo it. Try again." };
 	return response.ok ? { kind: "ok" } : { kind: "failed", message: `The server answered ${response.status}.` };
 }
 

@@ -56,10 +56,22 @@ describe("createStore", () => {
 	it("writes the time a person ended their agent tokens at once, so a crash cannot bring the tokens back", () => {
 		const store = open();
 		expect(store.tokensEndedAt(ANA)).toBeNull();
-		store.endTokens(ANA, 5_000);
+		expect(store.endTokens(ANA, 5_000)).toBe(true);
 		const reopened = open();
 		expect(reopened.tokensEndedAt(ANA)).toBe(5_000);
 		expect(reopened.tokensEndedAt(BOB)).toBeNull();
+	});
+
+	it("says when it could not save a token end, and saves it on the next try", () => {
+		writeFileSync(join(dir, "nested"), "a file where the directory should be");
+		const logger = recordingLogger();
+		const store = open(logger);
+		expect(store.endTokens(ANA, 5_000)).toBe(false);
+		expect(logger.events()).toContain("store.write_failed");
+		expect(store.tokensEndedAt(ANA)).toBe(5_000);
+		rmSync(join(dir, "nested"));
+		expect(store.endTokens(ANA, 5_000)).toBe(true);
+		expect(open().tokensEndedAt(ANA)).toBe(5_000);
 	});
 
 	it("forgets a token end that is older than any token still alive", () => {

@@ -231,8 +231,8 @@ export function createApp(deps: AppDeps): App {
 	});
 
 	app.post("/api/agent-token/end-all", (c) => {
-		agentTokens.endAll(c.get("session").login, clock.now());
-		return c.body(null, 204);
+		if (agentTokens.endAll(c.get("session").login, clock.now())) return c.body(null, 204);
+		return c.json({ error: "not_saved", message: "Radar ended the tokens but could not save that, so a restart would undo it. Try again." }, 503);
 	});
 
 	const membership =

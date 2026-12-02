@@ -182,7 +182,7 @@ function EndTokens({ onSignedOut }: { onSignedOut(): void }) {
 					</div>
 					{ending.kind === "failed" && (
 						<p className="notice" role="alert">
-							No token was ended. {ending.message}
+							Your tokens may still work. {ending.message}
 						</p>
 					)}
 				</>

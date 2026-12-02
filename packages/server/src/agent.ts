@@ -22,8 +22,11 @@ export interface AgentTokens {
 	mint(login: Login, now: Date): { token: string; expiresAt: number };
 	/** Null for a token that lacks the prefix, does not decrypt, has expired, outlives `AGENT_TOKEN_DAYS`, or that its person ended. */
 	open(token: string, now: Date): AgentToken | null;
-	/** Ends every token that the person created up to and including `now`. Other people's tokens stay. */
-	endAll(login: Login, now: Date): void;
+	/**
+	 * Ends every token that the person created up to and including `now`. Other people's tokens stay.
+	 * False when the end could not be saved, so a restart would undo it.
+	 */
+	endAll(login: Login, now: Date): boolean;
 }
 
 const agentTokenSchema = z.object({
@@ -55,8 +58,9 @@ export function createAgentTokens({
 			return endedAt !== null && opened.issuedAt <= endedAt ? null : opened;
 		},
 		endAll(login, now) {
-			store.endTokens(login, now.getTime());
+			const saved = store.endTokens(login, now.getTime());
 			store.forgetTokenEndsBefore(now.getTime() - TOKEN_LIFE_MS);
+			return saved;
 		},
 	};
 }

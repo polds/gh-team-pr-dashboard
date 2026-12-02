@@ -29,8 +29,11 @@ export interface Store {
 	retain(ids: ReadonlySet<PrId>): void;
 	/** When the person last ended their agent tokens, in epoch milliseconds. Null if they never did, or the time was forgotten. */
 	tokensEndedAt(login: Login): number | null;
-	/** Written to the file at once, not debounced. An earlier `at` than the stored one changes nothing. */
-	endTokens(login: Login, at: number): void;
+	/**
+	 * Written to the file at once, not debounced. An earlier `at` than the stored one changes nothing.
+	 * False when the file could not be written. The end then holds only until the server restarts.
+	 */
+	endTokens(login: Login, at: number): boolean;
 	forgetTokenEndsBefore(time: number): void;
 	flush(): void;
 }
@@ -101,10 +104,11 @@ export function createStore({
 	let timer: Timer | null = null;
 	let dirty = false;
 
-	function write(): void {
+	/** False when there was something to write and the write failed. */
+	function write(): boolean {
 		if (timer !== null) clock.clearTimeout(timer);
 		timer = null;
-		if (!dirty || file === null) return;
+		if (!dirty || file === null) return true;
 		const contents: StoredFile = {
 			version: 1,
 			signals: Object.fromEntries(signals),
@@ -119,14 +123,16 @@ export function createStore({
 			writeFileSync(temporary, `${JSON.stringify(contents)}\n`);
 			renameSync(temporary, file);
 			dirty = false;
+			return true;
 		} catch (error) {
 			log.error("store.write_failed", { error: errorMessage(error) });
+			return false;
 		}
 	}
 
 	function changed(): void {
 		dirty = true;
-		if (timer === null && file !== null) timer = clock.setTimeout(write, debounceMs);
+		if (timer === null && file !== null) timer = clock.setTimeout(() => void write(), debounceMs);
 	}
 
 	function forget(id: PrId): void {
@@ -177,16 +183,17 @@ export function createStore({
 		},
 		tokensEndedAt: (login) => tokenEnds.get(login) ?? null,
 		endTokens(login, at) {
-			if ((tokenEnds.get(login) ?? Number.NEGATIVE_INFINITY) >= at) return;
-			tokenEnds.set(login, at);
-			dirty = true;
-			write();
+			if ((tokenEnds.get(login) ?? Number.NEGATIVE_INFINITY) < at) {
+				tokenEnds.set(login, at);
+				dirty = true;
+			}
+			return write();
 		},
 		forgetTokenEndsBefore(time) {
 			let forgot = false;
 			for (const [login, at] of tokenEnds) if (at < time) forgot = tokenEnds.delete(login) || forgot;
 			if (forgot) changed();
 		},
-		flush: write,
+		flush: () => void write(),
 	};
 }

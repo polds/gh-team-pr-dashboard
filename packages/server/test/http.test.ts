@@ -92,9 +92,18 @@ function harness({
 	refuse = false,
 	clock = systemClock,
 	demo = false,
-}: { prs?: PrSnapshot[]; config?: Partial<GitHubConfig>; fetch?: typeof globalThis.fetch; refuse?: boolean; clock?: Clock; demo?: boolean } = {}) {
+	stateFile = null,
+}: {
+	prs?: PrSnapshot[];
+	config?: Partial<GitHubConfig>;
+	fetch?: typeof globalThis.fetch;
+	refuse?: boolean;
+	clock?: Clock;
+	demo?: boolean;
+	stateFile?: string | null;
+} = {}) {
 	const webDist = mkdtempSync(join(tmpdir(), "radar-web-"));
-	const store = createStore({ file: null, clock: systemClock, log: recordingLogger().log });
+	const store = createStore({ file: stateFile, clock: systemClock, log: recordingLogger().log });
 	const board = createBoard({ org: "acme", store, cardConfig: CARD_CONFIG });
 	for (const pr of prs) board.apply(refOf(pr), pr, NOW);
 	const hub = createHub({ clock: systemClock });
@@ -502,6 +511,16 @@ describe("HTTP app", () => {
 
 			time.advance(1_000);
 			expect((await h.callMcpWith((await h.mintToken("ana")).token)).status).toBe(200);
+		});
+
+		it("answers 503 when it could not save the end, so the person does not trust an end that a restart would undo", async () => {
+			const blocked = mkdtempSync(join(tmpdir(), "radar-state-"));
+			writeFileSync(join(blocked, "data"), "a file where the directory should be");
+			h = harness({ fetch: everyoneIsAMember(), stateFile: join(blocked, "data", "state.json") });
+			const response = await h.post("/api/agent-token/end-all", {}, "ana");
+			expect(response.status).toBe(503);
+			expect(await response.json()).toMatchObject({ error: "not_saved" });
+			rmSync(blocked, { recursive: true, force: true });
 		});
 
 		it("ends tokens only for a signed-in person, and only with X-Radar: 1", async () => {
