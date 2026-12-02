@@ -1196,13 +1196,15 @@ select {
 .signal-result:empty {
 	display: none;
 }
-.signal-result {
+.signal-result,
+.signal-marked {
 	padding: 5px 8px;
 	border-radius: 6px;
 	background: var(--surface-2);
 	font-size: 12px;
 }
-.signal-result.tone-ok {
+.signal-result.tone-ok,
+.signal-marked {
 	border-left: 3px solid var(--ok);
 }
 .signal-result.tone-problem {

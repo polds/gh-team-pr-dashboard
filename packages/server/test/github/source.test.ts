@@ -4,7 +4,7 @@ import { createGitHubSource, refKey } from "../../src/github/source.ts";
 import type { PrRef } from "../../src/github/source.ts";
 import { answerQuery, fakeFetch, graphqlBody, json, pullRequestAliases, repositoryWorld, worldOf } from "./fakeGitHub.ts";
 import type { SentRequest, World } from "./fakeGitHub.ts";
-import { HEAD_SHA, pullRequestNodeFor } from "./fixtures.ts";
+import { HEAD_SHA, checkRun, pullRequestNodeFor } from "./fixtures.ts";
 
 const INSTALLATION_ID = 77;
 
@@ -374,6 +374,16 @@ describe("createGitHubSource", () => {
 			}[label];
 			expect(failures).toEqual([]);
 			expect(held).toHaveLength(count);
+		});
+
+		it("drops a check run that a run on a later page replaced", async () => {
+			const run = (conclusion: string, startedAt: string) => checkRun("test", "COMPLETED", conclusion, false, { startedAt, workflow: "ci" });
+			const others = many(200, (index) => checkRun(`check-${index}`, "COMPLETED", "SUCCESS"));
+			const contexts = [run("CANCELLED", "2026-11-04T19:06:44Z"), ...others, run("SUCCESS", "2026-11-04T19:06:48Z")];
+			const { snapshots } = await fetchOne(github(pullRequestWorld(withChecks(contexts))));
+			const checks = snapshots.get(refKey(ref))?.checks ?? [];
+			expect(checks).toHaveLength(201);
+			expect(checks.filter((check) => check.verdict !== "passing")).toEqual([]);
 		});
 
 		it("asks one query when every connection fits on its first page", async () => {

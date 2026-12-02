@@ -85,6 +85,14 @@ export function signalMessage(kind: "ready" | "not_ready", result: SignalResult)
 	}
 }
 
+export const MARKED_READY_TEXT = "You marked this ready for another look. Reviewers see that on Radar, and GitHub sends them no notice.";
+
+export const SIGNAL_TITLE = {
+	rerequest: "Asks GitHub to re-request review from the reviewers who left feedback. GitHub notifies them.",
+	markReady: "Marks it ready on Radar only. Reviewers see it here, and GitHub sends them no notice.",
+	notReady: "Moves it back to you on Radar until your next push.",
+};
+
 export const CONFIDENCE_TEXT: Record<Confidence, string> = {
 	high: "high confidence",
 	medium: "medium confidence",

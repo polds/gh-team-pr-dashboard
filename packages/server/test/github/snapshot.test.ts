@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parsePullRequest } from "../../src/github/snapshot.ts";
-import { HEAD_SHA, REVIEWED_SHA, pullRequestNode } from "./fixtures.ts";
+import { HEAD_SHA, REVIEWED_SHA, checkRun, pullRequestNode, statusContext } from "./fixtures.ts";
 
 const person = (login: string, isBot = false) => ({ login, avatarUrl: `https://avatars.example/${login}`, isBot });
 const ghost = { login: "ghost", avatarUrl: "", isBot: false };
@@ -123,6 +123,64 @@ describe("parsePullRequest", () => {
 			{ name: "ci/failure", verdict: "failing", required: false, completedAt: statusAt },
 			{ name: "ci/error", verdict: "failing", required: false, completedAt: statusAt },
 		]);
+	});
+
+	describe("a check that ran more than once on the head commit", () => {
+		const verdicts = (contexts: unknown[]) => {
+			const [head] = pullRequestNode.commits.nodes;
+			const rollup = { state: "SUCCESS", contexts: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: contexts } };
+			const node = { ...pullRequestNode, commits: { nodes: [{ commit: { ...head!.commit, statusCheckRollup: rollup } }] } };
+			return parsePullRequest(node).checks.map((check) => [check.name, check.verdict]);
+		};
+		const ci = (name: string, conclusion: string, startedAt: string) => checkRun(name, "COMPLETED", conclusion, false, { startedAt, workflow: "ci" });
+
+		// Pull request 4's head: the concurrency group cancelled the first `ci` run once a second one started.
+		const cancelledRun = ["publish", "install", "chart", "image", "test"].map((name) => ci(name, "CANCELLED", "2026-11-04T19:06:44Z"));
+		const passingRun = [
+			...["test", "image", "chart", "install"].map((name) => ci(name, "SUCCESS", "2026-11-04T19:06:48Z")),
+			ci("publish", "SKIPPED", "2026-11-04T19:12:30Z"),
+		];
+		const socket = ["Socket Security: Project Report", "Socket Security: Pull Request Alerts"].map((name) => checkRun(name, "COMPLETED", "SUCCESS"));
+
+		it.each([
+			["older run first", [...cancelledRun, ...passingRun, ...socket]],
+			["newer run first", [...passingRun, ...cancelledRun, ...socket]],
+		])("counts only the newest run of each job, %s", (_label, contexts) => {
+			const checks = verdicts(contexts);
+			expect(checks).toHaveLength(7);
+			expect(checks.filter(([, verdict]) => verdict !== "passing")).toEqual([]);
+			expect(checks).toContainEqual(["publish", "passing"]);
+		});
+
+		it.each(["QUEUED", "PENDING"])("lets a %s re-run that has not started replace an older failure", (status) => {
+			const rerun = checkRun("test", status, null, false, { startedAt: null, workflow: "ci" });
+			expect(verdicts([rerun, ci("test", "FAILURE", "2026-11-04T19:06:48Z")])).toEqual([["test", "pending"]]);
+		});
+
+		it("keeps a job of the same name in two workflows", () => {
+			const release = checkRun("build", "COMPLETED", "SUCCESS", false, { workflow: "release" });
+			expect(verdicts([ci("build", "FAILURE", "2026-11-04T19:06:48Z"), release])).toEqual([
+				["build", "failing"],
+				["build", "passing"],
+			]);
+		});
+
+		it("keeps a job of one workflow for two events", () => {
+			const onPush = checkRun("build", "COMPLETED", "SUCCESS", false, { workflow: "ci", event: "push" });
+			expect(verdicts([ci("build", "FAILURE", "2026-11-04T19:06:48Z"), onPush])).toEqual([
+				["build", "failing"],
+				["build", "passing"],
+			]);
+		});
+
+		const newer = statusContext("ci/legacy", "SUCCESS", "2026-11-04T10:05:00Z");
+		const older = statusContext("ci/legacy", "FAILURE", "2026-11-04T10:00:00Z");
+		it.each([
+			["older report first", [older, newer]],
+			["newer report first", [newer, older]],
+		])("keeps the newest report of a status context, %s", (_label, contexts) => {
+			expect(verdicts(contexts)).toEqual([["ci/legacy", "passing"]]);
+		});
 	});
 
 	it("takes headCommittedAt from the last commit and falls back to createdAt", () => {

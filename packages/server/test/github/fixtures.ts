@@ -25,19 +25,32 @@ const erinDismissed = {
 	commit: { oid: REVIEWED_SHA },
 };
 
-const checkRun = (name: string, status: string, conclusion: string | null, isRequired = false) => ({
+/** With no `workflow`, the run belongs to an app outside GitHub Actions. */
+export const checkRun = (
+	name: string,
+	status: string,
+	conclusion: string | null,
+	isRequired = false,
+	{
+		startedAt = status === "QUEUED" ? null : "2026-11-04T08:36:00Z",
+		workflow,
+		event = "pull_request",
+	}: { startedAt?: string | null; workflow?: string; event?: string } = {},
+) => ({
 	__typename: "CheckRun",
 	name,
 	status,
 	conclusion,
+	startedAt,
 	completedAt: status === "COMPLETED" ? "2026-11-04T08:40:00Z" : null,
+	checkSuite: { workflowRun: workflow === undefined ? null : { event, workflow: { name: workflow } } },
 	isRequired,
 });
-const statusContext = (context: string, state: string) => ({
+export const statusContext = (context: string, state: string, createdAt = "2026-11-04T08:35:00Z") => ({
 	__typename: "StatusContext",
 	context,
 	state,
-	createdAt: "2026-11-04T08:35:00Z",
+	createdAt,
 	isRequired: false,
 });
 
