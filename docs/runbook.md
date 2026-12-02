@@ -88,7 +88,7 @@ A render with a missing value fails and names every value that is missing.
 
 To keep the credentials in a Secret that you manage, create it with the five keys `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, and `GITHUB_WEBHOOK_SECRET`, and set `existingSecret` to its name. The chart then needs no `github` values.
 
-The chart generates the key that encrypts session cookies and keeps it across upgrades. Set `sessionSecret` yourself when a tool renders the chart without access to the cluster, such as Argo CD. Otherwise every sync signs everyone out.
+The chart generates the key that encrypts session cookies and keeps it across upgrades. Set `sessionSecret` yourself when a tool renders the chart without access to the cluster, such as Argo CD. Otherwise every sync writes a new key, and the next pod restart signs everyone out and ends every agent token.
 
 The Deployment runs one replica with the `Recreate` strategy, and the replica count is not a value. The board lives in the memory of one process.
 
@@ -279,19 +279,17 @@ The agent sends its requests to `RADAR_BASE_URL/mcp` through the board's ingress
 
 ### End every agent token
 
-Radar keeps no list of tokens, so it cannot end one token. To end every token, change the session secret. A new session secret also signs everyone out of the board.
+Radar keeps no list of tokens, so it cannot end one token. [Ending one agent token](./design.md#ending-one-agent-token) in the design says why, and what it would take to change. To end every token, change the session secret. A new session secret also signs everyone out of the board.
 
-1. Run the install command again with a new `sessionSecret` of at least 32 characters. Generate it with `openssl rand -hex 32`.
+Run the install command again with a new `sessionSecret` of at least 32 characters. Generate it with `openssl rand -hex 32`.
 
-	```
-	--set sessionSecret=NEW_VALUE
-	```
+```
+--set sessionSecret=NEW_VALUE
+```
 
-2. Restart the pod. The chart does not restart it when only the session secret changes.
+The pod restarts by itself, because the chart stamps the pod with a checksum of the `sessionSecret` value. A later upgrade can leave the value out. The chart keeps the stored key, and the pod restarts once more with the same key.
 
-	```
-	kubectl -n pr-review-radar rollout restart deployment/radar-pr-review-radar
-	```
+With a session secret that you changed in the cluster by hand, the chart sees no change. Run `kubectl -n pr-review-radar rollout restart deployment/radar-pr-review-radar`.
 
 ## When something is wrong
 

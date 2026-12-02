@@ -21,6 +21,10 @@ spec:
         {{- if and (not .Values.demo) (not .Values.existingSecret) }}
         checksum/github: {{ toJson .Values.github | sha256sum }}
         {{- end }}
+        {{- if not .Values.demo }}
+        {{- /* Hashes the value that the operator set, not the stored Secret. A secret that the chart generated never changes, so it needs no restart. */}}
+        checksum/session: {{ .Values.sessionSecret | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "radar.fullname" . }}
       automountServiceAccountToken: false
