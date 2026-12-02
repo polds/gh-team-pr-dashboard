@@ -10,7 +10,7 @@ import { z } from "zod";
 import { asPrId } from "@radar/core";
 import type { AgentTokenResponse, AuthorSignalResponse, BoardResponse, IsoTime, Person, PresenceRequest, ServerEvent } from "@radar/core";
 import { createMembershipCache } from "./agent.ts";
-import type { AgentTokenCodec } from "./agent.ts";
+import type { AgentTokens } from "./agent.ts";
 import { nowIso } from "./board.ts";
 import type { Board } from "./board.ts";
 import type { Clock } from "./clock.ts";
@@ -52,7 +52,7 @@ interface CommonDeps {
 	refresher: Pick<Refresher, "mark">;
 	requester: ReviewRequester;
 	sessions: SessionCodec;
-	agentTokens: AgentTokenCodec;
+	agentTokens: AgentTokens;
 	mcp: Mcp;
 	clock: Clock;
 	lastSweepAt: () => IsoTime | null;
@@ -228,6 +228,11 @@ export function createApp(deps: AppDeps): App {
 		const { token, expiresAt } = agentTokens.mint(c.get("session").login, clock.now());
 		const response: AgentTokenResponse = { token, expiresAt: nowIso(new Date(expiresAt)), mcpUrl: `${config.baseUrl}/mcp` };
 		return c.json(response, 200, { "Cache-Control": "no-store" });
+	});
+
+	app.post("/api/agent-token/end-all", (c) => {
+		agentTokens.endAll(c.get("session").login, clock.now());
+		return c.body(null, 204);
 	});
 
 	const membership =

@@ -2,13 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asPrId, asSha } from "@radar/core";
+import { asLogin, asPrId, asSha } from "@radar/core";
 import { systemClock } from "../src/clock.ts";
 import { createStore } from "../src/store.ts";
 import { iso, recordingLogger } from "./helpers.ts";
 
 const PR = asPrId("PR_1");
 const OTHER = asPrId("PR_2");
+const ANA = asLogin("ana");
+const BOB = asLogin("bob");
 const SINCE = iso("2026-11-04T10:00:00.000Z");
 
 describe("createStore", () => {
@@ -49,6 +51,28 @@ describe("createStore", () => {
 		expect(reopened.signal(PR)).toEqual({ kind: "not_ready", headSha: "abc", at: SINCE });
 		expect(reopened.stateEntry(PR)).toEqual({ state: "changes_requested", since: SINCE });
 		expect(reopened.heuristic()).toEqual({ confirmed: 2, rejected: 1 });
+	});
+
+	it("writes the time a person ended their agent tokens at once, so a crash cannot bring the tokens back", () => {
+		const store = open();
+		expect(store.tokensEndedAt(ANA)).toBeNull();
+		store.endTokens(ANA, 5_000);
+		const reopened = open();
+		expect(reopened.tokensEndedAt(ANA)).toBe(5_000);
+		expect(reopened.tokensEndedAt(BOB)).toBeNull();
+	});
+
+	it("forgets a token end that is older than any token still alive", () => {
+		const store = open();
+		store.endTokens(ANA, 1_000);
+		store.endTokens(BOB, 9_000);
+		store.forgetTokenEndsBefore(9_000);
+		expect(store.tokensEndedAt(ANA)).toBeNull();
+		expect(store.tokensEndedAt(BOB)).toBe(9_000);
+		store.flush();
+		const reopened = open();
+		expect(reopened.tokensEndedAt(ANA)).toBeNull();
+		expect(reopened.tokensEndedAt(BOB)).toBe(9_000);
 	});
 
 	it("counts one outcome per pull request and head, across a restart, and again after the head moves or the record is forgotten", () => {

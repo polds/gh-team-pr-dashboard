@@ -4,35 +4,59 @@ import type { Login } from "@radar/core";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { createSealedCodec } from "./session.ts";
+import type { Store } from "./store.ts";
 
 export const AGENT_TOKEN_PREFIX = "radar_agent_";
 export const AGENT_TOKEN_DAYS = 30;
 export const MEMBERSHIP_TTL_MS = 3_600_000;
 
+const TOKEN_LIFE_MS = AGENT_TOKEN_DAYS * 86_400_000;
+
 export interface AgentToken {
 	login: Login;
+	issuedAt: number;
 	expiresAt: number;
 }
 
-export interface AgentTokenCodec {
+export interface AgentTokens {
 	mint(login: Login, now: Date): { token: string; expiresAt: number };
+	/** Null for a token that lacks the prefix, does not decrypt, has expired, outlives `AGENT_TOKEN_DAYS`, or that its person ended. */
 	open(token: string, now: Date): AgentToken | null;
+	/** Ends every token that the person created up to and including `now`. Other people's tokens stay. */
+	endAll(login: Login, now: Date): void;
 }
 
 const agentTokenSchema = z.object({
 	login: z.string().min(1).transform(asLogin),
+	issuedAt: z.number(),
 	expiresAt: z.number(),
 });
 
-export function createAgentTokenCodec({ mode, secret }: { mode: Config["mode"]; secret: string }): AgentTokenCodec {
+export function createAgentTokens({
+	mode,
+	secret,
+	store,
+}: {
+	mode: Config["mode"];
+	secret: string;
+	store: Pick<Store, "tokensEndedAt" | "endTokens" | "forgetTokenEndsBefore">;
+}): AgentTokens {
 	const sealed = createSealedCodec({ mode, secret, purpose: "agent token v1", schema: agentTokenSchema });
 	return {
 		mint(login, now) {
-			const expiresAt = now.getTime() + AGENT_TOKEN_DAYS * 86_400_000;
-			return { token: `${AGENT_TOKEN_PREFIX}${sealed.seal({ login, expiresAt })}`, expiresAt };
+			const issuedAt = now.getTime();
+			const expiresAt = issuedAt + TOKEN_LIFE_MS;
+			return { token: `${AGENT_TOKEN_PREFIX}${sealed.seal({ login, issuedAt, expiresAt })}`, expiresAt };
 		},
 		open(token, now) {
-			return token.startsWith(AGENT_TOKEN_PREFIX) ? sealed.open(token.slice(AGENT_TOKEN_PREFIX.length), now) : null;
+			const opened = token.startsWith(AGENT_TOKEN_PREFIX) ? sealed.open(token.slice(AGENT_TOKEN_PREFIX.length), now) : null;
+			if (opened === null || opened.expiresAt - opened.issuedAt > TOKEN_LIFE_MS) return null;
+			const endedAt = store.tokensEndedAt(opened.login);
+			return endedAt !== null && opened.issuedAt <= endedAt ? null : opened;
+		},
+		endAll(login, now) {
+			store.endTokens(login, now.getTime());
+			store.forgetTokenEndsBefore(now.getTime() - TOKEN_LIFE_MS);
 		},
 	};
 }

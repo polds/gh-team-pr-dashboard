@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asLogin, asSha } from "@radar/core";
 import type { AgentTokenResponse, AuthorSignalResponse, BoardResponse, CardConfig, PrSnapshot } from "@radar/core";
-import { createAgentTokenCodec } from "../src/agent.ts";
+import { createAgentTokens } from "../src/agent.ts";
 import { createBoard } from "../src/board.ts";
 import { systemClock } from "../src/clock.ts";
 import type { Clock } from "../src/clock.ts";
@@ -124,7 +124,7 @@ function harness({
 		refresher: { mark: (ref: PrRef) => marks.push(ref) },
 		requester,
 		sessions,
-		agentTokens: createAgentTokenCodec({ mode, secret: SECRET }),
+		agentTokens: createAgentTokens({ mode, secret: SECRET, store }),
 		mcp,
 		clock,
 		lastSweepAt: () => null,
@@ -485,6 +485,34 @@ describe("HTTP app", () => {
 			expect(h.mcpViewers).toEqual(["ana", "bob"]);
 		});
 
+		it("ends the signed-in person's tokens on request, and nobody else's", async () => {
+			const time = manualClock(NOW);
+			h = harness({ clock: time.clock, fetch: everyoneIsAMember() });
+			const anas = (await h.mintToken("ana")).token;
+			const bobs = (await h.mintToken("bob")).token;
+			time.advance(1_000);
+
+			const ended = await h.post("/api/agent-token/end-all", {}, "ana");
+			expect(ended.status).toBe(204);
+
+			const refused = await h.callMcpWith(anas);
+			expect(refused.status).toBe(401);
+			expect(await refused.json()).toMatchObject({ error: "invalid_token" });
+			expect((await h.callMcpWith(bobs)).status).toBe(200);
+
+			time.advance(1_000);
+			expect((await h.callMcpWith((await h.mintToken("ana")).token)).status).toBe(200);
+		});
+
+		it("ends tokens only for a signed-in person, and only with X-Radar: 1", async () => {
+			h = harness({ fetch: everyoneIsAMember() });
+			const { token } = await h.mintToken("ana");
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { "X-Radar": "1" } })).status).toBe(401);
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { Cookie: h.cookie("ana") } })).status).toBe(403);
+			expect((await h.app.request("/api/agent-token/end-all", { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Radar": "1" } })).status).toBe(401);
+			expect((await h.callMcpWith(token)).status).toBe(200);
+		});
+
 		it("mints only for a signed-in person, and only with X-Radar: 1", async () => {
 			h = harness();
 			expect((await h.app.request("/api/agent-token", { method: "POST", headers: { "X-Radar": "1" } })).status).toBe(401);
@@ -496,7 +524,7 @@ describe("HTTP app", () => {
 			const { token } = await h.mintToken();
 			const sealed = token.slice("radar_agent_".length);
 			const tampered = `radar_agent_${sealed.slice(0, 20)}${sealed[20] === "A" ? "B" : "A"}${sealed.slice(21)}`;
-			const otherSecret = createAgentTokenCodec({ mode: "github", secret: "y".repeat(64) }).mint(asLogin("ana"), new Date()).token;
+			const otherSecret = createAgentTokens({ mode: "github", secret: "y".repeat(64), store: createStore({ file: null, clock: systemClock, log: recordingLogger().log }) }).mint(asLogin("ana"), new Date()).token;
 			const sessionValue = h.cookie("ana").slice(SESSION_COOKIE.length + 1);
 			const refused: Record<string, string>[] = [
 				{},

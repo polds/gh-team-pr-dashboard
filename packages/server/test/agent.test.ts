@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { asLogin } from "@radar/core";
-import { MEMBERSHIP_TTL_MS, createMembershipCache } from "../src/agent.ts";
+import { AGENT_TOKEN_DAYS, MEMBERSHIP_TTL_MS, createAgentTokens, createMembershipCache } from "../src/agent.ts";
 import { systemClock } from "../src/clock.ts";
 import type { Clock } from "../src/clock.ts";
+import { silentLogger } from "../src/log.ts";
+import { createSealedCodec } from "../src/session.ts";
+import { createStore } from "../src/store.ts";
 
 const ana = asLogin("ana");
+const bob = asLogin("bob");
+const DAY = 86_400_000;
 
 function slowGitHub() {
 	const answers: ((member: boolean) => void)[] = [];
@@ -70,5 +76,79 @@ describe("the membership cache", () => {
 		await expect(cache.isMember(ana)).rejects.toThrow("502");
 		expect(await cache.isMember(ana)).toBe(true);
 		expect(calls).toBe(2);
+	});
+});
+
+describe("agent tokens", () => {
+	const at = (ms: number) => new Date(ms);
+	const tokens = () => {
+		const store = createStore({ file: null, clock: systemClock, log: silentLogger });
+		return { store, tokens: createAgentTokens({ mode: "github", secret: "s".repeat(64), store }) };
+	};
+
+	it("opens a token as the person who created it until it expires", () => {
+		const { tokens: agentTokens } = tokens();
+		const { token, expiresAt } = agentTokens.mint(ana, at(1_000));
+		expect(expiresAt).toBe(1_000 + AGENT_TOKEN_DAYS * DAY);
+		expect(agentTokens.open(token, at(2_000))).toMatchObject({ login: "ana" });
+		expect(agentTokens.open(token, at(expiresAt - 1))).toMatchObject({ login: "ana" });
+		expect(agentTokens.open(token, at(expiresAt))).toBeNull();
+	});
+
+	it("ends every token a person created so far, and leaves other people's tokens alone", () => {
+		const { tokens: agentTokens } = tokens();
+		const first = agentTokens.mint(ana, at(1_000)).token;
+		const second = agentTokens.mint(ana, at(2_000)).token;
+		const bobs = agentTokens.mint(bob, at(1_500)).token;
+
+		agentTokens.endAll(ana, at(3_000));
+
+		expect(agentTokens.open(first, at(3_001))).toBeNull();
+		expect(agentTokens.open(second, at(3_001))).toBeNull();
+		expect(agentTokens.open(bobs, at(3_001))).toMatchObject({ login: "bob" });
+	});
+
+	it("opens a token that the person creates after ending the old ones", () => {
+		const { tokens: agentTokens } = tokens();
+		agentTokens.endAll(ana, at(3_000));
+		const fresh = agentTokens.mint(ana, at(3_001)).token;
+		expect(agentTokens.open(fresh, at(3_002))).toMatchObject({ login: "ana" });
+	});
+
+	it("ends a token created in the same millisecond as the end, so a tie never keeps a token alive", () => {
+		const { tokens: agentTokens } = tokens();
+		const tied = agentTokens.mint(ana, at(3_000)).token;
+		agentTokens.endAll(ana, at(3_000));
+		expect(agentTokens.open(tied, at(3_001))).toBeNull();
+	});
+
+	it("keeps the tokens ended when a later end comes with an earlier clock", () => {
+		const { tokens: agentTokens } = tokens();
+		const token = agentTokens.mint(ana, at(2_000)).token;
+		agentTokens.endAll(ana, at(3_000));
+		agentTokens.endAll(ana, at(1_000));
+		expect(agentTokens.open(token, at(3_001))).toBeNull();
+	});
+
+	it("refuses a token that would live longer than the lifetime allows, so a shorter lifetime takes effect at once", () => {
+		const { tokens: agentTokens } = tokens();
+		const forge = createSealedCodec({
+			mode: "github",
+			secret: "s".repeat(64),
+			purpose: "agent token v1",
+			schema: z.object({ login: z.string(), issuedAt: z.number(), expiresAt: z.number() }),
+		});
+		const exact = `radar_agent_${forge.seal({ login: "ana", issuedAt: 1_000, expiresAt: 1_000 + AGENT_TOKEN_DAYS * DAY })}`;
+		const longer = `radar_agent_${forge.seal({ login: "ana", issuedAt: 1_000, expiresAt: 1_001 + AGENT_TOKEN_DAYS * DAY })}`;
+		expect(agentTokens.open(exact, at(2_000))).toMatchObject({ login: "ana" });
+		expect(agentTokens.open(longer, at(2_000))).toBeNull();
+	});
+
+	it("drops an end once every token it could cover has expired", () => {
+		const { store, tokens: agentTokens } = tokens();
+		agentTokens.endAll(ana, at(1_000));
+		agentTokens.endAll(bob, at(1_000 + AGENT_TOKEN_DAYS * DAY + 1));
+		expect(store.tokensEndedAt(ana)).toBeNull();
+		expect(store.tokensEndedAt(bob)).toBe(1_000 + AGENT_TOKEN_DAYS * DAY + 1);
 	});
 });
