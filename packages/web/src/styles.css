@@ -1169,9 +1169,13 @@ select {
 	max-width: 100%;
 	color: var(--text-2);
 	font-size: 11.5px;
+	white-space: nowrap;
+}
+.turn-also {
+	flex-basis: 100%;
+	justify-content: flex-end;
 }
 .turn time {
-	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 	font-weight: 600;
 	color: var(--text);

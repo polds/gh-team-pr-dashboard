@@ -182,12 +182,12 @@ try {
 	check("a long-waiting pull request is in the help-wanted lane", (await ken.page.$(card("help-wanted", "acme/monorepo#4102"))) !== null);
 
 	const shared = "acme/monorepo#4115";
-	const sharedText = (viewer, section) => viewer.page.textContent(`${card(section, shared)} .turn`).catch(() => null);
+	const sharedLines = (viewer, section) => viewer.page.$$eval(`${card(section, shared)} .turn`, (lines) => lines.map((line) => line.textContent).join(" / ")).catch(() => null);
 	const margaret = await openAs(browser, "margaret");
-	const sharedTurns = [await sharedText(ken, "lane-changes_requested"), await sharedText(margaret, "mine-my-turn"), await sharedText(linus, "mine-needs-review")];
+	const sharedTurns = [await sharedLines(ken, "lane-changes_requested"), await sharedLines(margaret, "mine-my-turn"), await sharedLines(linus, "mine-needs-review")];
 	check(
-		"a card with feedback for the author and a review still pending names both sides to a bystander, to the author, and to the requested reviewer",
-		/^With the author and reviewers/.test(sharedTurns[0] ?? "") && /^Your move, review also pending/.test(sharedTurns[1] ?? "") && /^Your move, and the author's/.test(sharedTurns[2] ?? ""),
+		"a card with feedback for the author and a review still pending names the other side on a second line, for a bystander, the author, and the requested reviewer",
+		/^With the author.* \/ Also with reviewers$/.test(sharedTurns[0] ?? "") && /^Your move.* \/ Also with reviewers$/.test(sharedTurns[1] ?? "") && /^Your move.* \/ Also with the author$/.test(sharedTurns[2] ?? ""),
 		JSON.stringify(sharedTurns),
 	);
 	await margaret.page.click(`${card("mine-my-turn", shared)} .card-open`);

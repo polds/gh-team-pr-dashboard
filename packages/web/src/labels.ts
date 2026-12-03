@@ -27,19 +27,16 @@ export const reviewAlsoPending = (derived: Derived) => derived.reasons.some((rea
 
 export const courtText = (derived: Derived) => (reviewAlsoPending(derived) ? "With the author and reviewers" : COURT_TEXT[derived.court].card);
 
-/** The card's turn line for a viewer whom the card reaches by `route`, or for a bystander. */
-export function turnText(derived: Derived, route: ActorVia["kind"] | undefined): string {
-	if (route === undefined) return courtText(derived);
-	const shared = reviewAlsoPending(derived);
-	switch (route) {
-		case "author":
-			return shared ? "Your move, review also pending" : "Your move";
-		case "direct":
-			return shared ? "Your move, and the author's" : "Your move";
-		case "team":
-			return shared ? "Your team's move, and the author's" : "Your team's move";
-	}
+/**
+ * The side that a card's second turn line names, when the pull request waits on both sides.
+ * The first line names the viewer's own side, or the court for a bystander.
+ */
+export function alsoWith(derived: Derived, route: ActorVia["kind"] | undefined): "author" | "reviewers" | null {
+	if (!reviewAlsoPending(derived)) return null;
+	return route === "direct" || route === "team" ? "author" : "reviewers";
 }
+
+export const ALSO_TEXT = { author: "Also with the author", reviewers: "Also with reviewers" };
 
 export function reviewerStatusText(status: ReviewerStatus): string {
 	switch (status.kind) {
