@@ -1,4 +1,4 @@
-import type { ActorVia, Confidence, Court, PrState, ReviewerStatus } from "@radar/core";
+import type { ActorVia, Confidence, Court, Derived, PrState, ReviewerStatus } from "@radar/core";
 import type { SignalResult } from "./api.ts";
 
 export const STATE_LABEL: Record<PrState, string> = {
@@ -21,6 +21,22 @@ export const COURT_TEXT: Record<Court, { waiting: string; card: string; legend: 
 };
 
 export const COURTS: readonly Court[] = ["reviewers", "author", "ci", "nobody"];
+
+/** True when the author has feedback to address and a requested review is still pending. */
+export const reviewAlsoPending = (derived: Derived) => derived.reasons.some((reason) => reason.kind === "review_also_pending");
+
+export const courtText = (derived: Derived) => (reviewAlsoPending(derived) ? "With the author and reviewers" : COURT_TEXT[derived.court].card);
+
+/**
+ * The side that a card's second turn line names, when the pull request waits on both sides.
+ * The first line names the viewer's own side, or the court for a bystander.
+ */
+export function alsoWith(derived: Derived, route: ActorVia["kind"] | undefined): "author" | "reviewers" | null {
+	if (!reviewAlsoPending(derived)) return null;
+	return route === "direct" || route === "team" ? "author" : "reviewers";
+}
+
+export const ALSO_TEXT = { author: "Also with the author", reviewers: "Also with reviewers" };
 
 export function reviewerStatusText(status: ReviewerStatus): string {
 	switch (status.kind) {

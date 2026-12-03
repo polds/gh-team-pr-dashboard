@@ -37,6 +37,14 @@ export function explain(reason: Reason, now: Date): string {
 			return reason.from.length === 0
 				? "Review requested again"
 				: `Review requested again from ${listOf(reason.from)}`;
+		case "review_also_pending": {
+			const first = [...reason.from, ...reason.teams.map(teamName)];
+			const waits = [
+				...(first.length === 0 ? [] : [`a review from ${listOf(first)}`]),
+				...(reason.again.length === 0 ? [] : [`another review from ${listOf(reason.again)}`]),
+			];
+			return `Also waiting on ${waits.join(", and ")}`;
+		}
 		case "changes_requested_by":
 			return `${reason.reviewer} requested changes ${formatAgo(reason.at, now)}`;
 		case "open_threads":

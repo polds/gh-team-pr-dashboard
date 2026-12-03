@@ -181,6 +181,24 @@ try {
 	check("drafts and bot pull requests sit in collapsed groups", (await ken.page.$('[data-testid="group-drafts"]:not([open])')) !== null && (await ken.page.$('[data-testid="group-bots"]:not([open])')) !== null);
 	check("a long-waiting pull request is in the help-wanted lane", (await ken.page.$(card("help-wanted", "acme/monorepo#4102"))) !== null);
 
+	const shared = "acme/monorepo#4115";
+	const sharedLines = (viewer, section) => viewer.page.$$eval(`${card(section, shared)} .turn`, (lines) => lines.map((line) => line.textContent).join(" / ")).catch(() => null);
+	const margaret = await openAs(browser, "margaret");
+	const sharedTurns = [await sharedLines(ken, "lane-changes_requested"), await sharedLines(margaret, "mine-my-turn"), await sharedLines(linus, "mine-needs-review")];
+	check(
+		"a card with feedback for the author and a review still pending names the other side on a second line, for a bystander, the author, and the requested reviewer",
+		/^With the author.* \/ Also with reviewers$/.test(sharedTurns[0] ?? "") && /^Your move.* \/ Also with reviewers$/.test(sharedTurns[1] ?? "") && /^Your move.* \/ Also with the author$/.test(sharedTurns[2] ?? ""),
+		JSON.stringify(sharedTurns),
+	);
+	await margaret.page.click(`${card("mine-my-turn", shared)} .card-open`);
+	const sharedDetail = await margaret.page.textContent('[data-testid="detail"]').catch(() => null);
+	check("its detail panel names the open threads and the reviewer whose review is still pending", /threads from ada still open/.test(sharedDetail ?? "") && /Also waiting on a review from linus/.test(sharedDetail ?? ""), (sharedDetail ?? "").replace(/\s+/g, " ").slice(0, 200));
+	if (shots) {
+		await margaret.page.$eval('[data-testid="detail"]', (dialog) => Promise.all(dialog.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+		await margaret.page.screenshot({ path: join(shots, "detail-margaret-shared.png") });
+	}
+	await margaret.context.close();
+
 	if (shots) await ken.page.screenshot({ path: join(shots, "board-ken.png"), fullPage: true });
 
 	check("presence sends nothing while it is off", ken.presenceCalls.length === 0 && linus.presenceCalls.length === 0);
@@ -227,6 +245,9 @@ try {
 	const turnAgrees = refsOf(await askSet(agent, "my_turn")).join() === (await cardsIn(ken.page, "mine-my-turn")).join();
 	const waitingAgrees = refsOf(await askSet(agent, "waiting_on_others")).join() === (await cardsIn(ken.page, "mine-waiting")).join();
 	check("my_turn and waiting_on_others over MCP match ken's own two columns in Mine", turnAgrees && waitingAgrees, `my_turn ${turnAgrees}, waiting_on_others ${waitingAgrees}`);
+
+	const sharedForAgent = (await askSet(agent, "changes_requested")).pullRequests.find((pr) => `${pr.repo}#${pr.number}` === shared);
+	check("the agent reads the same two reasons for that card", sharedForAgent?.why.join("; ") === "2 of 2 threads from ada still open; Also waiting on a review from linus", sharedForAgent?.why.join("; "));
 
 	const failing = (await askSet(agent, "my_failing_checks")).pullRequests;
 	check("my_failing_checks lists ken's pull request whose plan fails, and names the check", failing.length === 1 && failing[0].repo === "acme/infra" && failing[0].number === 312 && failing[0].failingChecks?.join() === "terraform plan", JSON.stringify(failing.map((pr) => [pr.number, pr.failingChecks])));

@@ -167,6 +167,8 @@ export type Reason =
 	| { kind: "no_reviewer_requested" }
 	| { kind: "review_requested"; from: Login[]; teams: string[] }
 	| { kind: "rerequested"; from: Login[] }
+	/** The author has feedback to address, and a review request is still pending: a first review `from` these reviewers and `teams`, and another review from those asked `again`. */
+	| { kind: "review_also_pending"; from: Login[]; again: Login[]; teams: string[] }
 	| { kind: "changes_requested_by"; reviewer: Login; at: IsoTime }
 	| { kind: "open_threads"; reviewer: Login; awaitingAuthor: number; total: number }
 	| { kind: "new_commits_since_review"; reviewer: Login; reviewedSha: Sha | null }

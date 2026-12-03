@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import { explain } from "@radar/core";
 import type { Card } from "@radar/core";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
-import { CONFIDENCE_TEXT, COURT_TEXT, MARKED_READY_TEXT, SIGNAL_TITLE, STATE_LABEL, reviewerStatusText, signalMessage } from "../labels.ts";
+import { ALSO_TEXT, CONFIDENCE_TEXT, COURT_TEXT, MARKED_READY_TEXT, SIGNAL_TITLE, STATE_LABEL, alsoWith, reviewerStatusText, signalMessage } from "../labels.ts";
 import { Avatar, AvatarStack } from "./Avatar.tsx";
 import { useRadar } from "./context.ts";
 import { CheckIcon, ChevronRightIcon, CrossIcon, DashIcon, EyeIcon, FlagIcon, PendingIcon, ReviewerMark, SparkIcon } from "./icons.tsx";
@@ -17,6 +17,7 @@ export function CardView({ card, variant = "lane" }: { card: Card; variant?: Car
 	const route = derived.actors.find((actor) => actor.login === env.viewer.login)?.via.kind;
 	const yours = route === "author" || route === "direct";
 	const turnText = yours ? "Your move" : route === "team" ? "Your team's move" : COURT_TEXT[derived.court].card;
+	const also = alsoWith(derived, route);
 	const waitedMs = env.now.getTime() - Date.parse(card.since);
 	const showState = variant !== "lane";
 
@@ -86,7 +87,7 @@ export function CardView({ card, variant = "lane" }: { card: Card; variant?: Car
 				<Reviewers card={card} />
 				<Watchers card={card} />
 				<span className={`turn${yours ? " turn-yours" : ""}`}>
-					<span className="court-dot" aria-hidden="true" />
+					<span className={also === "author" ? "court-dot court-reviewers" : "court-dot"} aria-hidden="true" />
 					{turnText}
 					<span className="turn-sep" aria-hidden="true">
 						·
@@ -96,6 +97,12 @@ export function CardView({ card, variant = "lane" }: { card: Card; variant?: Car
 						{formatDuration(waitedMs)}
 					</time>
 				</span>
+				{also !== null && (
+					<span className={`turn turn-also court-${also}`}>
+						<span className="court-dot" aria-hidden="true" />
+						{ALSO_TEXT[also]}
+					</span>
+				)}
 			</div>
 
 			<AuthorSignal card={card} />
