@@ -37,6 +37,8 @@ export function explain(reason: Reason, now: Date): string {
 			return reason.from.length === 0
 				? "Review requested again"
 				: `Review requested again from ${listOf(reason.from)}`;
+		case "review_also_pending":
+			return `Also waiting on a review from ${listOf([...reason.from, ...reason.teams.map(teamName)])}`;
 		case "changes_requested_by":
 			return `${reason.reviewer} requested changes ${formatAgo(reason.at, now)}`;
 		case "open_threads":

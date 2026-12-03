@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import { explain } from "@radar/core";
 import type { Card } from "@radar/core";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
-import { CONFIDENCE_TEXT, COURT_TEXT, MARKED_READY_TEXT, SIGNAL_TITLE, STATE_LABEL, reviewerStatusText, signalMessage } from "../labels.ts";
+import { CONFIDENCE_TEXT, MARKED_READY_TEXT, SIGNAL_TITLE, STATE_LABEL, reviewAlsoPending, reviewerStatusText, signalMessage, turnText } from "../labels.ts";
 import { Avatar, AvatarStack } from "./Avatar.tsx";
 import { useRadar } from "./context.ts";
 import { CheckIcon, ChevronRightIcon, CrossIcon, DashIcon, EyeIcon, FlagIcon, PendingIcon, ReviewerMark, SparkIcon } from "./icons.tsx";
@@ -16,7 +16,7 @@ export function CardView({ card, variant = "lane" }: { card: Card; variant?: Car
 	const shortRef = `${shortRepo(card.repo, env.config.org)}#${card.number}`;
 	const route = derived.actors.find((actor) => actor.login === env.viewer.login)?.via.kind;
 	const yours = route === "author" || route === "direct";
-	const turnText = yours ? "Your move" : route === "team" ? "Your team's move" : COURT_TEXT[derived.court].card;
+	const shared = reviewAlsoPending(derived);
 	const waitedMs = env.now.getTime() - Date.parse(card.since);
 	const showState = variant !== "lane";
 
@@ -87,7 +87,8 @@ export function CardView({ card, variant = "lane" }: { card: Card; variant?: Car
 				<Watchers card={card} />
 				<span className={`turn${yours ? " turn-yours" : ""}`}>
 					<span className="court-dot" aria-hidden="true" />
-					{turnText}
+					{shared && <span className="court-dot court-reviewers" aria-hidden="true" />}
+					{turnText(derived, route)}
 					<span className="turn-sep" aria-hidden="true">
 						·
 					</span>

@@ -106,20 +106,24 @@ The first matching row wins.
 | 2 | Closed without merge | `closed` | Nobody |
 | 3 | Draft | `draft` | Author |
 | 4 | Any reviewer has a `CHANGES_REQUESTED` review that is `feedback_outstanding`, or `reviewDecision` is `CHANGES_REQUESTED` and no reviewer's change request is in the data | `changes_requested` | Author |
-| 5 | Row 4 does not match, `reviewDecision` is `CHANGES_REQUESTED`, and every such reviewer is `feedback_addressed` or `requested` | `likely_ready_for_rereview` if any is `feedback_addressed`, otherwise `in_review` | Reviewers |
-| 6 | The pull request is approved and has no merge blocker | `ready_to_merge` | Author, or CI when the pull request is in the merge queue |
-| 7 | The pull request is approved and has a merge blocker | `approved_blocked` | From the blocker table |
-| 8 | At least one approval exists, and `reviewDecision` is `REVIEW_REQUIRED` | `approved_blocked` | Reviewers |
-| 9 | Any reviewer is `feedback_outstanding` from comment threads | `changes_requested` | Author |
+| 5 | The pull request is not approved, and any reviewer is `feedback_outstanding` from comment threads | `changes_requested` | Author |
+| 6 | `reviewDecision` is `CHANGES_REQUESTED`, and every reviewer who requested changes is `feedback_addressed` or `requested` | `likely_ready_for_rereview` if any is `feedback_addressed`, otherwise `in_review` | Reviewers |
+| 7 | The pull request is approved and has no merge blocker | `ready_to_merge` | Author, or CI when the pull request is in the merge queue |
+| 8 | The pull request is approved and has a merge blocker | `approved_blocked` | From the blocker table |
+| 9 | At least one approval exists, and `reviewDecision` is `REVIEW_REQUIRED` | `approved_blocked` | Reviewers |
 | 10 | Any reviewer is `feedback_addressed` | `likely_ready_for_rereview` | Reviewers |
 | 11 | Any reviewer has reviewed or commented | `in_review` | Reviewers |
 | 12 | Otherwise | `needs_review` | Reviewers |
 
 A pull request is approved when `reviewDecision` is `APPROVED`. When the base branch requires no review, `reviewDecision` is null, and one approval with no outstanding feedback counts as approved.
 
-Row 8 covers a dismissed approval and a second required approval that is still missing. Its blocker is `approval_dismissed` when a reviewer's approval was dismissed, and `review_missing` otherwise.
+Rows 4 and 5 come before every reviewer court, so a pull request never sits with reviewers while one reviewer's feedback waits on the author. Row 5 catches two cases that the later rows would hide. In the first, one reviewer's change request was re-requested and another reviewer's threads are still open. In the second, the pull request has one approval, needs another, and a reviewer's threads are still open. Open comment threads do not hold back a pull request that GitHub reports as approved. It goes to row 7 or 8.
 
-Merge blockers for rows 6 and 7:
+A `changes_requested` pull request can wait on both sides. The author has feedback to address, and a reviewer or a team still has a pending review request. `derive` then adds the reason `review_also_pending`, which names those reviewers and teams. The author can address the feedback now or wait for the other review.
+
+Row 9 covers a dismissed approval and a second required approval that is still missing. Its blocker is `approval_dismissed` when a reviewer's approval was dismissed, and `review_missing` otherwise.
+
+Merge blockers for rows 7 and 8:
 
 | Blocker | Signal | Court |
 |---|---|---|
@@ -146,7 +150,7 @@ Mine is this list filtered to the signed-in user. Mine has no data model of its 
 
 ### Explaining the state
 
-`derive` returns a list of typed reasons with every state. The card renders them as sentences, for example "octocat requested changes 2 days ago", "3 commits since that review", and "4 of 4 threads resolved or answered". A `likely_ready_for_rereview` card always shows its reasons, a **Heuristic** label, and a confidence. Confidence is `high` when every thread is resolved or answered. Confidence is `medium` when the change request had no threads, or when a thread counts only because it is outdated.
+`derive` returns a list of typed reasons with every state. The card renders them as sentences, for example "octocat requested changes 2 days ago", "3 commits since that review", and "4 of 4 threads resolved or answered". A card that carries `review_also_pending` says "Also waiting on a review from octocat". Its turn line shows both court colors and reads "With the author and reviewers". The author reads "Your move, review also pending", and a requested reviewer reads "Your move, and the author's". A `likely_ready_for_rereview` card always shows its reasons, a **Heuristic** label, and a confidence. Confidence is `high` when every thread is resolved or answered. Confidence is `medium` when the change request had no threads, or when a thread counts only because it is outdated.
 
 ### Author confirm and nudge
 

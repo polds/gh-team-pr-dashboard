@@ -1,4 +1,4 @@
-import type { ActorVia, Confidence, Court, PrState, ReviewerStatus } from "@radar/core";
+import type { ActorVia, Confidence, Court, Derived, PrState, ReviewerStatus } from "@radar/core";
 import type { SignalResult } from "./api.ts";
 
 export const STATE_LABEL: Record<PrState, string> = {
@@ -21,6 +21,30 @@ export const COURT_TEXT: Record<Court, { waiting: string; card: string; legend: 
 };
 
 export const COURTS: readonly Court[] = ["reviewers", "author", "ci", "nobody"];
+
+/** True when the author has feedback to address and a requested review is still pending. */
+export const reviewAlsoPending = (derived: Derived) => derived.reasons.some((reason) => reason.kind === "review_also_pending");
+
+export const courtText = (derived: Derived) => (reviewAlsoPending(derived) ? "With the author and reviewers" : COURT_TEXT[derived.court].card);
+
+/** The card's turn line for a viewer whom the card reaches by `route`, or for a bystander. */
+export function turnText(derived: Derived, route: ActorVia["kind"] | undefined): string {
+	const shared = reviewAlsoPending(derived);
+	switch (route) {
+		case "author":
+			return shared ? "Your move, review also pending" : "Your move";
+		case "direct":
+			return shared ? "Your move, and the author's" : "Your move";
+		case "team":
+			return shared ? "Your team's move, and the author's" : "Your team's move";
+		case undefined:
+			return courtText(derived);
+		default: {
+			const _exhaustive: never = route;
+			return courtText(derived);
+		}
+	}
+}
 
 export function reviewerStatusText(status: ReviewerStatus): string {
 	switch (status.kind) {

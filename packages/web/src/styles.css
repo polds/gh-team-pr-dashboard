@@ -1169,9 +1169,9 @@ select {
 	max-width: 100%;
 	color: var(--text-2);
 	font-size: 11.5px;
-	white-space: nowrap;
 }
 .turn time {
+	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
 	font-weight: 600;
 	color: var(--text);
@@ -1297,6 +1297,9 @@ select {
 }
 .detail-state .court-dot {
 	margin-right: 6px;
+}
+.detail-state .court-dot + .court-dot {
+	margin-left: -2px;
 }
 .detail-section {
 	display: grid;

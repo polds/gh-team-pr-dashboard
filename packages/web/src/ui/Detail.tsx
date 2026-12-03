@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { explain, explainBlocker } from "@radar/core";
 import type { Card } from "@radar/core";
 import { formatDuration, formatDurationLong, shortRepo } from "../format.ts";
-import { CONFIDENCE_TEXT, COURT_TEXT, STATE_LABEL, reviewerStatusText, viaText } from "../labels.ts";
+import { CONFIDENCE_TEXT, STATE_LABEL, courtText, reviewAlsoPending, reviewerStatusText, viaText } from "../labels.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AuthorSignal, ChecksBadge } from "./CardView.tsx";
 import { useRadar } from "./context.ts";
@@ -94,7 +94,8 @@ function DetailBody({ card }: { card: Card }) {
 				<span className="state-chip">{STATE_LABEL[derived.state]}</span>
 				<span>
 					<span className="court-dot" aria-hidden="true" />
-					{COURT_TEXT[derived.court].card}, waiting {formatDuration(waitedMs)}
+					{reviewAlsoPending(derived) && <span className="court-dot court-reviewers" aria-hidden="true" />}
+					{courtText(derived)}, waiting {formatDuration(waitedMs)}
 					<span className="sr-only"> ({formatDurationLong(waitedMs)})</span>
 				</span>
 			</div>

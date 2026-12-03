@@ -184,6 +184,7 @@ export function initialPullRequests(ago: Clockwork): PrSnapshot[] {
 			createdAt: ago(7),
 			head: "a4115",
 			paths: ["libs/ui/button.tsx", "libs/ui/icon-button.tsx"],
+			reviewRequests: [userRequest(linus, ago(7))],
 			latestReviews: [reviewBy(ada, "COMMENTED", ago(3), "a4115")],
 			threads: [thread(ada, ago(3), { by: ada, at: ago(3) }), thread(ada, ago(3), { by: ada, at: ago(3) })],
 			checks: [passing("build", ago(6.8)), passing("storybook", ago(6.8))],

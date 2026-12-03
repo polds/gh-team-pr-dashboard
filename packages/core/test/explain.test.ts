@@ -20,6 +20,11 @@ const CASES: { [K in Reason["kind"]]: [Extract<Reason, { kind: K }>, string][] }
 		[{ kind: "review_requested", from: [], teams: [] }, "Review requested"],
 	],
 	rerequested: [[{ kind: "rerequested", from: [ken] }, "Review requested again from ken"]],
+	review_also_pending: [
+		[{ kind: "review_also_pending", from: [ken], teams: [] }, "Also waiting on a review from ken"],
+		[{ kind: "review_also_pending", from: [ken, ana], teams: ["Payments"] }, "Also waiting on a review from ken, ana, and the Payments team"],
+		[{ kind: "review_also_pending", from: [], teams: ["Web team"] }, "Also waiting on a review from the Web team"],
+	],
 	changes_requested_by: [[{ kind: "changes_requested_by", reviewer: ken, at: hoursAgo(50) }, "ken requested changes 2 days ago"]],
 	open_threads: [
 		[{ kind: "open_threads", reviewer: ken, awaitingAuthor: 2, total: 3 }, "2 of 3 threads from ken still open"],
