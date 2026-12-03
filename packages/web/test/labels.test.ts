@@ -5,7 +5,7 @@ import { courtText, turnText } from "../src/labels.ts";
 import { derived } from "./fixtures.ts";
 
 const addressing = (facts: Partial<Derived> = {}) => derived({ state: "changes_requested", court: "author", reasons: [], ...facts });
-const shared = addressing({ reasons: [{ kind: "review_also_pending", from: [asLogin("rex")], teams: [] }] });
+const shared = addressing({ reasons: [{ kind: "review_also_pending", from: [asLogin("rex")], again: [], teams: [] }] });
 
 describe("the turn line", () => {
 	it("names the court for a bystander, and \"your move\" for anyone the card waits on", () => {

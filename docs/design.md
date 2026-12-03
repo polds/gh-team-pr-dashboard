@@ -119,7 +119,7 @@ A pull request is approved when `reviewDecision` is `APPROVED`. When the base br
 
 Rows 4 and 5 come before every reviewer court, so a pull request never sits with reviewers while one reviewer's feedback waits on the author. Row 5 catches two cases that the later rows would hide. In the first, one reviewer's change request was re-requested and another reviewer's threads are still open. In the second, the pull request has one approval, needs another, and a reviewer's threads are still open. Open comment threads do not hold back a pull request that GitHub reports as approved. It goes to row 7 or 8.
 
-A `changes_requested` pull request can wait on both sides. The author has feedback to address, and a reviewer or a team still has a pending review request. `derive` then adds the reason `review_also_pending`, which names those reviewers and teams. The author can address the feedback now or wait for the other review.
+A `changes_requested` pull request can wait on both sides. The author has feedback to address, and a reviewer or a team still has a pending review request. `derive` then adds the reason `review_also_pending`, which names those reviewers and teams. It covers every pending request. A reviewer or team asked for the first time reads as "a review". A reviewer who reviewed before and was asked again reads as "another review", which matches "Asked to review again" in the reviewer list. The author can address the feedback now or wait for the other review.
 
 Row 9 covers a dismissed approval and a second required approval that is still missing. Its blocker is `approval_dismissed` when a reviewer's approval was dismissed, and `review_missing` otherwise.
 
@@ -150,7 +150,7 @@ Mine is this list filtered to the signed-in user. Mine has no data model of its 
 
 ### Explaining the state
 
-`derive` returns a list of typed reasons with every state. The card renders them as sentences, for example "octocat requested changes 2 days ago", "3 commits since that review", and "4 of 4 threads resolved or answered". A card that carries `review_also_pending` says "Also waiting on a review from octocat". Its turn line shows both court colors and reads "With the author and reviewers". The author reads "Your move, review also pending", and a requested reviewer reads "Your move, and the author's". A `likely_ready_for_rereview` card always shows its reasons, a **Heuristic** label, and a confidence. Confidence is `high` when every thread is resolved or answered. Confidence is `medium` when the change request had no threads, or when a thread counts only because it is outdated.
+`derive` returns a list of typed reasons with every state. The card renders them as sentences, for example "octocat requested changes 2 days ago", "3 commits since that review", and "4 of 4 threads resolved or answered". A card that carries `review_also_pending` says "Also waiting on a review from octocat", or "Also waiting on another review from octocat" after a re-request. Its turn line shows both court colors and reads "With the author and reviewers". The author reads "Your move, review also pending", and a requested reviewer reads "Your move, and the author's". The longer line wraps to two lines in a lane, never to three. A `likely_ready_for_rereview` card always shows its reasons, a **Heuristic** label, and a confidence. Confidence is `high` when every thread is resolved or answered. Confidence is `medium` when the change request had no threads, or when a thread counts only because it is outdated.
 
 ### Author confirm and nudge
 

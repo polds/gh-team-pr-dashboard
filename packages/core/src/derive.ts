@@ -389,13 +389,17 @@ const STATE_SINCE: Record<PrState, (f: FoldFacts, o: Outcome) => IsoTime> = {
 	ready_to_merge: (f, o) => approvalSince(f, o.blockers),
 };
 
-const requestedTeams = (f: FoldFacts) => f.snapshot.reviewRequests.flatMap((q) => (q.kind === "team" ? [q.name] : []));
+function pendingRequests(f: FoldFacts): { first: Login[]; again: Login[]; teams: string[] } {
+	const requested = withStatus(f.reviewers, "requested");
+	return {
+		first: requested.filter((r) => !r.status.rerequested).map((r) => r.status.reviewer.login),
+		again: requested.filter((r) => r.status.rerequested).map((r) => r.status.reviewer.login),
+		teams: f.snapshot.reviewRequests.flatMap((q) => (q.kind === "team" ? [q.name] : [])),
+	};
+}
 
 function requestReasons(f: FoldFacts): Reason[] {
-	const requested = withStatus(f.reviewers, "requested");
-	const first = requested.filter((r) => !r.status.rerequested).map((r) => r.status.reviewer.login);
-	const again = requested.filter((r) => r.status.rerequested).map((r) => r.status.reviewer.login);
-	const teams = requestedTeams(f);
+	const { first, again, teams } = pendingRequests(f);
 	const reasons: Reason[] = [];
 	if (first.length > 0 || teams.length > 0) reasons.push({ kind: "review_requested", from: first, teams });
 	if (again.length > 0) reasons.push({ kind: "rerequested", from: again });
@@ -403,9 +407,8 @@ function requestReasons(f: FoldFacts): Reason[] {
 }
 
 function alsoPending(f: FoldFacts): Reason[] {
-	const from = withStatus(f.reviewers, "requested").map((r) => r.status.reviewer.login);
-	const teams = requestedTeams(f);
-	return from.length + teams.length === 0 ? [] : [{ kind: "review_also_pending", from, teams }];
+	const { first, again, teams } = pendingRequests(f);
+	return first.length + again.length + teams.length === 0 ? [] : [{ kind: "review_also_pending", from: first, again, teams }];
 }
 
 function approvedBy(f: FoldFacts): Reason[] {

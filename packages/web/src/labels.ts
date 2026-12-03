@@ -29,6 +29,7 @@ export const courtText = (derived: Derived) => (reviewAlsoPending(derived) ? "Wi
 
 /** The card's turn line for a viewer whom the card reaches by `route`, or for a bystander. */
 export function turnText(derived: Derived, route: ActorVia["kind"] | undefined): string {
+	if (route === undefined) return courtText(derived);
 	const shared = reviewAlsoPending(derived);
 	switch (route) {
 		case "author":
@@ -37,12 +38,6 @@ export function turnText(derived: Derived, route: ActorVia["kind"] | undefined):
 			return shared ? "Your move, and the author's" : "Your move";
 		case "team":
 			return shared ? "Your team's move, and the author's" : "Your team's move";
-		case undefined:
-			return courtText(derived);
-		default: {
-			const _exhaustive: never = route;
-			return courtText(derived);
-		}
 	}
 }
 

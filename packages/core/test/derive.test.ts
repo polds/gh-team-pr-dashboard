@@ -162,7 +162,7 @@ describe("fold table", () => {
 			sinceEstimate: hour(3),
 			reasons: [
 				{ kind: "open_threads", reviewer: cora.login, awaitingAuthor: 1, total: 1 },
-				{ kind: "review_also_pending", from: [rex.login], teams: [] },
+				{ kind: "review_also_pending", from: [], again: [rex.login], teams: [] },
 			],
 		});
 	});
@@ -626,7 +626,7 @@ describe("pending requests in an author court", () => {
 		expect(derived.actors).toEqual([asAuthor(ana, hour(2)), direct(rex, hour(1)), viaTeam(human("tess"), "web", hour(1))]);
 		expect(derived.reasons).toEqual([
 			{ kind: "changes_requested_by", reviewer: cora.login, at: hour(2) },
-			{ kind: "review_also_pending", from: [rex.login], teams: ["Team web"] },
+			{ kind: "review_also_pending", from: [rex.login], again: [], teams: ["Team web"] },
 		]);
 	});
 
@@ -639,15 +639,17 @@ describe("pending requests in an author court", () => {
 		expect(derived.reasons).toEqual([{ kind: "changes_requested_by", reviewer: cora.login, at: hour(2) }]);
 	});
 
-	it("never leaves a pull request with reviewers alone while a reviewer's feedback waits on the author", () => {
+	it("across every mix of two reviewers: feedback for the author never sits with reviewers alone, and a pending request beside it is always named", () => {
 		const decisions = [null, "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"] as const;
 		const rexDid = [[], [review(rex, "CHANGES_REQUESTED", hour(2), "c1")], [review(rex, "APPROVED", hour(2), "c1")], [review(rex, "DISMISSED", hour(2), "c1")]];
 		const coraDid = [[], [review(cora, "COMMENTED", hour(3), "c1")], [review(cora, "CHANGES_REQUESTED", hour(3), "c1")]];
 		const coraThreads = [[], [thread(cora, { startedAt: hour(3) })], [thread(cora, { startedAt: hour(3), lastCommentBy: ana, lastCommentAt: hour(5) })]];
 		const requests = [[], [requestOf(rex, { requestedAt: hour(6) })], [requestOf(bea, { requestedAt: hour(1) })], [teamRequestOf("web")]];
 		const heads = [{}, { headSha: asSha("c2"), headCommittedAt: hour(4) }];
-		const broken: string[] = [];
+		const withReviewers: string[] = [];
+		const unnamed: string[] = [];
 		let checked = 0;
+		let shared = 0;
 		for (const reviewDecision of decisions)
 			for (const byRex of rexDid)
 				for (const byCora of coraDid)
@@ -656,11 +658,16 @@ describe("pending requests in an author court", () => {
 							for (const head of heads) {
 								const derived = deriveOf({ reviewDecision, reviewRequests, threads, ...head, ...reviews(...byRex, ...byCora) });
 								checked += 1;
-								const owesAuthor = derived.reviewers.some((r) => r.kind === "feedback_outstanding");
-								if (derived.court === "reviewers" && owesAuthor) broken.push(JSON.stringify({ reviewDecision, state: derived.state, reviewers: derived.reviewers.map((r) => `${r.reviewer.login}:${r.kind}`) }));
+								const seen = JSON.stringify({ reviewDecision, state: derived.state, reviewers: derived.reviewers.map((r) => `${r.reviewer.login}:${r.kind}`) });
+								if (derived.court === "reviewers" && derived.reviewers.some((r) => r.kind === "feedback_outstanding")) withReviewers.push(seen);
+								const waitsOnBoth = derived.state === "changes_requested" && reviewRequests.length > 0;
+								if (waitsOnBoth) shared += 1;
+								if (derived.reasons.some((reason) => reason.kind === "review_also_pending") !== waitsOnBoth) unnamed.push(seen);
 							}
 		expect(checked).toBe(4 * 4 * 3 * 3 * 4 * 2);
-		expect(broken).toEqual([]);
+		expect(shared).toBeGreaterThan(0);
+		expect(withReviewers).toEqual([]);
+		expect(unnamed).toEqual([]);
 	});
 
 	it("asks nothing of requested reviewers while the pull request is a draft", () => {
